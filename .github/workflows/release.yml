@@ -21,6 +21,10 @@ on:
 permissions:
   contents: write
   issues: write
+defaults:
+  run:
+    # explicit bash runs with -eo pipefail, so a failing build piped into tee fails its step
+    shell: bash
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -101,6 +105,7 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
+          if-no-files-found: error
           name: GBADuo-aarch64-${{ env.VERSION }}
           path: |
             out/GBADuo-aarch64.AppImage
@@ -111,6 +116,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          test -s out/GBADuo-aarch64.AppImage && test -s out/GBADuo-aarch64.AppImage.sha256
           target=$GITHUB_SHA
           if [ "$FOLLOW" = true ]; then
             # pin the version just built on main; if main moved meanwhile, publish nothing: the next check builds it again
