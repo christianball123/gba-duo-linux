@@ -28,6 +28,24 @@ class Overlay {
         var index by mutableStateOf(0)
     }
 
+    /** Work in progress (a download): a line of text and a bar; B cancels when [cancellable]. Update from any thread. */
+    class Progress(val title: String, text: String, val cancellable: Boolean = true) : Dialog() {
+        var text by mutableStateOf(text)
+            private set
+        var fraction by mutableStateOf(-1f)
+            private set
+        @Volatile var cancelled = false
+            private set
+
+        fun update(text: String, fraction: Float = this.fraction) = runOnMain {
+            this.text = text; this.fraction = fraction
+            App.overlay.layer.invalidate()
+            App.requestDraw()
+        }
+
+        fun cancel() { cancelled = true; update("Cancelling…") }
+    }
+
     /** A list to pick from. */
     class Choice(val title: String, val menu: MenuState) : Dialog()
 
@@ -41,7 +59,7 @@ class Overlay {
 
     private val toasts = mutableStateListOf<Toast>()
     private val dialogs = mutableStateListOf<Dialog>()
-    private val layer = ComposeLayer(App.width, App.height, App.density) { Content() }
+    internal val layer = ComposeLayer(App.width, App.height, App.density) { Content() }
 
     val showing: Boolean get() = dialogs.isNotEmpty()
 
@@ -131,6 +149,8 @@ class Overlay {
             }
             is Choice -> d.menu.onKey(key)
             is TextEntry -> textKey(d, key)
+            is Progress -> if (d.cancellable && !d.cancelled && key.repeat == 0 &&
+                (key.code == KeyEvent.KEYCODE_BUTTON_B || key.code == KeyEvent.KEYCODE_BACK)) d.cancel()
         }
         return true
     }
@@ -176,6 +196,7 @@ class Overlay {
                         is Message -> MessageBox(top)
                         is Choice -> ChoiceBox(top)
                         is TextEntry -> TextBox(top)
+                        is Progress -> ProgressBox(top)
                     }
                 }
             }
@@ -212,6 +233,19 @@ class Overlay {
                     Txt(label, Theme.body(14.sp, Theme.text, FontWeight.SemiBold))
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun ProgressBox(d: Progress) = Panel(d.title) {
+        Txt(d.text, Theme.body(14.sp, Theme.dim))
+        Spacer(Modifier.height(14.dp))
+        Box(Modifier.fillMaxWidth().height(10.dp).background(Theme.card, RoundedCornerShape(5.dp))) {
+            if (d.fraction >= 0f) Box(Modifier.fillMaxWidth(d.fraction.coerceIn(0f, 1f)).fillMaxHeight().background(Theme.accent, RoundedCornerShape(5.dp)))
+        }
+        if (d.cancellable) {
+            Spacer(Modifier.height(12.dp))
+            Txt(if (d.cancelled) "Cancelling…" else "B  Cancel", Theme.body(12.sp, Theme.dim))
         }
     }
 

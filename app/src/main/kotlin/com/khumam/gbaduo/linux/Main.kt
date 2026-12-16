@@ -31,6 +31,7 @@ fun parseArgs(argv: Array<String>): Args {
 fun main(argv: Array<String>) {
     System.setProperty("skiko.renderApi", "SOFTWARE")
     val args = parseArgs(argv)
+    Updater.argv = argv
     App.start(args) {
         val rom = args.launch
         if (rom != null) {

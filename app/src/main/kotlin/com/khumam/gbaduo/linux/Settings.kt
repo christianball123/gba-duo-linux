@@ -124,6 +124,7 @@ object Settings {
                     else -> s(R.string.ra_logged_out)
                 }
             }) { App.push(retroAchievements()) },
+            action("Updates", { Updater.describe() }, hint = { "New releases of GBADuo for Linux, from ${Updater.releasesPage}" }) { App.push(updates()) },
             action(s(R.string.about_title), hint = { s(R.string.about_tagline) }) { App.push(about()) },
             action("Quit GBADuo") { App.quit() },
         )
@@ -400,13 +401,24 @@ object Settings {
         return screen
     }
 
+    // ---- updates --------------------------------------------------------------------------
+
+    private fun updates(): Screen = MenuScreen("Updates", "GBADuo for Linux ${Updater.version}") {
+        listOf(
+            action("Check now", { Updater.describe() }) { Updater.checkNow() },
+            toggle("Check when GBADuo starts", { Updater.checkOnStart },
+                hint = { "Asks GitHub for a newer release when the library opens; it never updates without asking you" }) { Updater.checkOnStart = it },
+            header("Releases: ${Updater.releasesPage}. New GBADuo releases on Android are built for Linux automatically."),
+        )
+    }
+
     // ---- about ----------------------------------------------------------------------------
 
     private fun about(): Screen {
         val stats = GameMarksStore.stats(c)
         return MenuScreen(s(R.string.about_title), s(R.string.about_tagline)) {
             listOf(
-                action("Version", { "${BuildConfig.VERSION_NAME} (Linux)" }) {},
+                action("Version", { "${Updater.version} (Linux)" }) {},
                 action("Played", { "${stats.games} games · " + com.khumam.gbaduo.library.PlayStats.formatPlaytime(stats.playtimeMs) }) {},
                 action("Data folder", { c.filesDir.parentFile.path }) {},
                 header("GBADuo by khumam · github.com/khumam/gba-duo"),

@@ -80,6 +80,7 @@ class LibraryScreen : Screen {
         screen.onResume()
         refresh()
         checkPackUpdates()
+        Updater.checkOnStartIfDue()
     }
 
     // ---- data ---------------------------------------------------------------------------
