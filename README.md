@@ -37,10 +37,13 @@ With `--launch`, leaving the game also closes the app, so Steam goes straight ba
 | L2 / R2 | Change filter (all, favourites, with pack, …) | Hold L2 to rewind, hold R2 to fast-forward (Settings → Controls → Hotkeys) |
 | R3 / Select | Mark favourite | GBA Select |
 | Start | Settings | GBA Start |
-| **Guide**, or hold **Select + Start** (0.6 s) | — | Quick menu |
+| **Select + Start** together (or Guide, Esc, F1) | — | In-game menu; press again to close it |
 
-- **Quick menu:** resume, save and load state, fast-forward and rewind speed, the game's RetroAchievements, shader, tilt-shift,
-  integer scaling, aspect ratio, colour correction, and quit. The game is paused while the menu is open.
+- **In-game menu:** resume, bottom screen on/off, save and load state, fast-forward and rewind speed, the game's RetroAchievements,
+  shader, tilt-shift, integer scaling, aspect ratio, colour correction, wide view and ambient light (when the game's pack has them),
+  Settings (over the paused game), and quit game. The game is paused while the menu is open.
+- **Select + Start:** pressed together, neither press reaches the game. Pressed alone, Select and Start reach the game about
+  0.1 s later than other buttons, which is how the app tells a single press from the pair.
 - **Rewind** goes back up to about 15 seconds while its key is held (off in hardcore mode). With no key bound to it, no history is kept.
 - **Remapping:** Settings → Controls changes the GBA buttons and hotkeys. Swap A/B is for pads whose labels are the other way round.
 - **Keyboard:** arrows, X/Z = A/B, S/A = X/Y, Q/W = L/R, Enter = Start, Backspace = Select, Esc or F1 = quick menu.

@@ -9,7 +9,11 @@ import org.lwjgl.sdl.SDL_Event
 /**
  * The controller and keyboard, as Android key codes (what upstream's ControlScheme and InputMapper work with). The Thor's
  * face buttons go by their printed labels (A is A whatever its position), the triggers become L2/R2 and the left stick the
- * d-pad. The Guide button, Esc and holding Select + Start are BACK: the quick menu, which nothing can unbind.
+ * d-pad. The Guide button, Esc and pressing Select + Start together are BACK: the in-game menu, which nothing can unbind.
+ *
+ * Select and Start are held back for [COMBO_WINDOW_NS] when pressed, so pressing both together opens the menu without the
+ * game seeing either; pressed alone, each reaches the game that much later. Holding one and then pressing the other opens the
+ * menu as well (the game then sees the first one let go).
  */
 object Input {
     /** One press or release; [repeat] counts auto-repeats of a held d-pad or stick direction (menus only). */
@@ -21,8 +25,14 @@ object Input {
     private var stickY = 0
     private var l2 = false
     private var r2 = false
-    private var selectStartSince = 0L
-    private var comboFired = false
+    // Select + Start: a press waiting to see whether the other one follows (code -> when), releases of taps still owed to the
+    // game (code -> when), and whether the pair is spent on the menu until both are let go.
+    private val gated = HashMap<Int, Long>()
+    private val owedUps = HashMap<Int, Long>()
+    private var comboActive = false
+    private const val COMBO_WINDOW_NS = 90_000_000L
+    private const val TAP_NS = 50_000_000L
+    private val COMBO = setOf(KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_START)
 
     // Menu auto-repeat of directions.
     private var repeatCode = 0
@@ -37,7 +47,8 @@ object Input {
         val n = held[code] ?: 0
         if (down) {
             held[code] = n + 1
-            if (n == 0) {
+            if (n == 0 && code in COMBO) comboDown(code, out)
+            else if (n == 0) {
                 out += Key(code, true)
                 if (code in DIRECTIONS) { repeatCode = code; repeatCount = 0; repeatNext = System.nanoTime() + 380_000_000L }
             }
@@ -45,11 +56,14 @@ object Input {
             held[code] = n - 1
             if (n == 1) {
                 held.remove(code)
-                out += Key(code, false)
+                if (code in COMBO) comboUp(code, out) else out += Key(code, false)
                 if (code == repeatCode) repeatCode = 0
             }
         }
     }
+
+    /** A press or release from elsewhere (the test script), handled as a controller button would be. */
+    fun inject(code: Int, down: Boolean, out: MutableList<Key>) = press(code, down, out)
 
     /** Keys from one SDL event. */
     fun handle(e: SDL_Event, out: MutableList<Key>) {
@@ -67,7 +81,6 @@ object Input {
                 val pad = pads[b.which()] ?: return
                 val code = buttonCode(pad, b.button().toInt()) ?: return
                 press(code, b.down(), out)
-                checkCombo(out)
             }
             SDL_EVENT_GAMEPAD_AXIS_MOTION -> {
                 val a = e.gaxis()
@@ -103,10 +116,11 @@ object Input {
         return next
     }
 
-    /** Called every loop: held Select + Start for a moment is BACK, and directions repeat for menus. */
+    /** Called every loop: Select / Start presses whose window ran out go through, and directions repeat for menus. */
     fun tick(out: MutableList<Key>) {
-        checkCombo(out)
         val now = System.nanoTime()
+        gated.entries.removeAll { (code, at) -> (now - at >= COMBO_WINDOW_NS).also { if (it) out += Key(code, true) } }
+        owedUps.entries.removeAll { (code, at) -> (now >= at).also { if (it) out += Key(code, false) } }
         if (repeatCode != 0 && isHeld(repeatCode) && now >= repeatNext) {
             repeatCount++
             out += Key(repeatCode, true, repeatCount)
@@ -114,21 +128,38 @@ object Input {
         }
     }
 
-    private fun checkCombo(out: MutableList<Key>) {
-        val both = isHeld(KeyEvent.KEYCODE_BUTTON_SELECT) && isHeld(KeyEvent.KEYCODE_BUTTON_START)
-        val now = System.nanoTime()
-        if (!both) { selectStartSince = 0; comboFired = false; return }
-        if (selectStartSince == 0L) selectStartSince = now
-        if (!comboFired && now - selectStartSince > 600_000_000L) {
-            comboFired = true
-            out += Key(KeyEvent.KEYCODE_BACK, true)
-            out += Key(KeyEvent.KEYCODE_BACK, false)
+    private fun comboDown(code: Int, out: MutableList<Key>) {
+        if (comboActive) return
+        val other = if (code == KeyEvent.KEYCODE_BUTTON_START) KeyEvent.KEYCODE_BUTTON_SELECT else KeyEvent.KEYCODE_BUTTON_START
+        when {
+            gated.remove(other) != null -> fireCombo(out)                       // both within the window: the game saw neither
+            isHeld(other) -> { owedUps.remove(other); out += Key(other, false); fireCombo(out) }   // one held, then the other
+            else -> { owedUps.remove(code)?.let { out += Key(code, false) }; gated[code] = System.nanoTime() }
         }
     }
 
+    private fun comboUp(code: Int, out: MutableList<Key>) {
+        when {
+            comboActive -> if (COMBO.none(::isHeld)) comboActive = false
+            // A tap shorter than the window: the game still gets it, held for a frame or so.
+            gated.remove(code) != null -> { out += Key(code, true); owedUps[code] = System.nanoTime() + TAP_NS }
+            else -> out += Key(code, false)
+        }
+    }
+
+    private fun fireCombo(out: MutableList<Key>) {
+        comboActive = true
+        out += Key(KeyEvent.KEYCODE_BACK, true)
+        out += Key(KeyEvent.KEYCODE_BACK, false)
+    }
+
     fun releaseAll(out: MutableList<Key>) {
+        gated.clear()   // presses the game never saw: nothing to release
         for (code in held.keys.toList()) { held[code] = 1; press(code, false, out) }
         held.clear(); stickX = 0; stickY = 0; l2 = false; r2 = false; repeatCode = 0
+        comboActive = false
+        for (code in owedUps.keys) out += Key(code, false)
+        owedUps.clear()
     }
 
     private fun buttonCode(pad: Long, button: Int): Int? = when (button) {

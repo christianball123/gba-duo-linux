@@ -172,8 +172,9 @@ class PlayerScreen private constructor(
         if (mode == CompanionMode.OFF || System.getenv("GBADUO_COMPANION") == "off") return
         val controller = CompanionController(context, header.title, header.gameCode, crc32)
         companion = controller
-        val link = if (mode == CompanionMode.ACTIVE || mode == CompanionMode.BLANK_ART) BottomLink { type, x, y -> companionLayer?.pointer(type, x, y, true) } else null
+        val link = if (mode == CompanionMode.ACTIVE || mode == CompanionMode.BLANK_ART) newBottomLink() else null
         bottom = link
+        bottomPossible = link != null
         companionLayer = ComposeLayer(1080, 1240, 2.6f) {
             if (mode == CompanionMode.BLANK_ART) BlankCompanion(gameTitle, header.gameCode) else controller.Content()
         }
@@ -289,6 +290,24 @@ class PlayerScreen private constructor(
         )
     }
 
+    private fun newBottomLink() = BottomLink { type, x, y -> companionLayer?.pointer(type, x, y, true) }
+
+    /** The companion's mode puts it on the bottom screen (the in-game menu can then hide and show it). */
+    private var bottomPossible = false
+
+    /** In-game menu > Bottom screen: closes the bottom window, or opens it again. Hidden, the companion can be shown over the game. */
+    private fun setBottomShown(on: Boolean) {
+        if (on == (bottom != null)) return
+        if (on) {
+            bottom = newBottomLink()
+            lastBottomFrame = 0
+            companionLayer?.invalidate()
+        } else {
+            bottom?.close()
+            bottom = null
+        }
+    }
+
     private fun toggleCompanion() {
         if (companion == null || companionHasScreen) return
         if (companionOverGame) hideCompanion() else showCompanion()
@@ -332,6 +351,9 @@ class PlayerScreen private constructor(
     private fun openQuickMenu() = openMenu(context.getString(R.string.quick_menu_title)) {
         buildList {
             add(action(context.getString(R.string.resume)) { closeMenu() })
+            // The bottom screen: shown or hidden for this game (unless there is no second screen at all).
+            if (bottomPossible && bottom?.gaveUp != true) add(toggle("Bottom screen", { bottom != null },
+                hint = { if (bottom != null) BottomLink.describe() else "Hidden: the companion can be shown over the game instead" }) { setBottomShown(it) })
             if (companion != null && !companionHasScreen) add(action(context.getString(R.string.companion_show)) { menu = null; showCompanion() })
             if (!hardcore) {
                 add(action(context.getString(R.string.save_state)) { slotMenu(save = true) })
@@ -361,7 +383,10 @@ class PlayerScreen private constructor(
             })
             if (emu.wideAvailable) add(choice("Wide view", WideMode.entries, { it.name.lowercase().replaceFirstChar(Char::uppercase) }, { emu.wideMode }) { setWide(it) })
             if (emu.ambientAvailable) add(toggle("Ambient", { emu.ambientOn }) { setAmbient(it) })
-            add(action(context.getString(R.string.quit)) { quit() })
+            add(action(context.getString(R.string.settings_title), hint = { "Controls, picture, companion and more; the game waits" }) {
+                App.push(Settings.main(null))
+            })
+            add(action("Quit game", hint = { "Back to the library; the game is auto-saved if Auto save is on" }) { quit() })
         }
     }
 
@@ -538,6 +563,8 @@ class PlayerScreen private constructor(
                         Txt(gameTitle, Theme.body(11.sp, Theme.faint), maxLines = 1)
                         Spacer(Modifier.height(10.dp))
                         MenuList(m, Modifier.heightIn(max = 400.dp), rowHeight = 34.dp)
+                        Spacer(Modifier.height(8.dp))
+                        Hints("A" to context.getString(R.string.hint_select), "◂ ▸" to context.getString(R.string.hint_change), "B" to context.getString(R.string.resume), modifier = Modifier.background(Theme.panel))
                     }
                 }
             }

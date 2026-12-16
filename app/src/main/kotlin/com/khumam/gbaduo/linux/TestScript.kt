@@ -31,7 +31,7 @@ object TestScript {
 
     fun tick(out: MutableList<Input.Key>) {
         val now = System.nanoTime()
-        releases.removeAll { (at, code) -> if (at <= now) { out += Input.Key(code, false); true } else false }
+        releases.removeAll { (at, code) -> if (at <= now) { Input.inject(code, false, out); true } else false }
         while (steps.isNotEmpty() && steps[0].at <= now) {
             val s = steps.removeAt(0)
             when {
@@ -39,9 +39,9 @@ object TestScript {
                 s.what.startsWith("shot=") -> { shotPending = s.what.removePrefix("shot="); App.requestDraw() }
                 s.what.startsWith("hold=") -> {
                     val (name, ms) = s.what.removePrefix("hold=").split(',')
-                    code(name)?.let { out += Input.Key(it, true); releases += (now + ms.toLong() * 1_000_000) to it }
+                    code(name)?.let { Input.inject(it, true, out); releases += (now + ms.toLong() * 1_000_000) to it }
                 }
-                else -> code(s.what)?.let { out += Input.Key(it, true); releases += (now + 80_000_000L) to it }
+                else -> code(s.what)?.let { Input.inject(it, true, out); releases += (now + 80_000_000L) to it }
             }
         }
     }
