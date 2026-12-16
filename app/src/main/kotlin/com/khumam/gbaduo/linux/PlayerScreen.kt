@@ -15,6 +15,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.khumam.gbaduo.R
+import com.khumam.gbaduo.achievements.AchievementList
 import com.khumam.gbaduo.achievements.HardcoreMode
 import com.khumam.gbaduo.achievements.RetroAchievements
 import com.khumam.gbaduo.companion.*
@@ -50,7 +51,8 @@ class PlayerScreen private constructor(
     private val storage = GameStorage.forGame(context.filesDir, header.platform, header.title, header.gameCode, crc32)
     private val gameTitle = GameTitle.display(romFileName, header.title)
     private val gameView = GameView(context)
-    private val input = InputMapper(ControlPrefs.load(context))
+    private val controls = ControlPrefs.load(context)
+    private val input = InputMapper(controls)
     private val audioOut = AudioOut()
     private val emu: EmuThread
     private val states: SaveStates
@@ -78,11 +80,19 @@ class PlayerScreen private constructor(
     private var consentOpen = false
 
     private val achievements = object : RetroAchievements.GameListener {
-        override fun onGameLoaded(title: String?, total: Int, unlocked: Int, imageUrl: String?, error: String?) {
+        override fun onGameLoaded(title: String?, total: Int, unlocked: Int, imageUrl: String?, error: String?, hardcore: Boolean) {
             when {
                 error == RetroAchievements.ERROR_UNKNOWN_GAME -> Unit
                 error != null -> toast("RetroAchievements: $error")
-                total > 0 -> toast("RetroAchievements: $unlocked of $total unlocked")
+                total > 0 -> {
+                    // The mode the unlocks count as; the hardcore rules can be on while they are still softcore.
+                    val mode = context.getString(when {
+                        hardcore -> R.string.ra_mode_hardcore
+                        this@PlayerScreen.hardcore -> R.string.ra_mode_rules_only
+                        else -> R.string.ra_mode_softcore
+                    })
+                    toast("RetroAchievements: " + context.getString(R.string.ra_game_summary, unlocked, total) + "\n" + mode, long = true)
+                }
             }
         }
         override fun onEvent(type: Int, title: String?, description: String?, points: Int, badgeUrl: String?) {
@@ -91,6 +101,8 @@ class PlayerScreen private constructor(
                 RetroAchievements.EVENT_GAME_COMPLETED -> toast("🏆 Game mastered!", long = true)
                 RetroAchievements.EVENT_DISCONNECTED -> toast("RetroAchievements: offline, unlocks are kept")
                 RetroAchievements.EVENT_RECONNECTED -> toast("RetroAchievements: back online")
+                RetroAchievements.EVENT_WARNING -> toast(context.getString(R.string.ra_warning) + ": " +
+                    title.orEmpty().removePrefix(AchievementList.EMULATOR_WARNING) + "\n" + description.orEmpty(), long = true)
             }
         }
     }
@@ -118,6 +130,8 @@ class PlayerScreen private constructor(
         val cheatAccess = HardcoreMode.cheatAccess(context)
         emu = EmuThread(romBytes, storage.saveFile.absolutePath, gameView, audioOut, input, cheatAccess.generation)
         emu.hardcore = hardcore
+        // No history to keep (and no cost) when no key can rewind.
+        emu.rewindEnabled = controls.actions.containsKey(HotkeyAction.REWIND)
         stopHardcoreObserver = HardcoreMode.observe(context) { enabled -> if (enabled) emu.requestCheatLock() }
         if (cheatAccess.blocked) emu.requestCheatLock()
         emu.onCheatsRejected = { toast(context.getString(R.string.cheats_rejected), long = true) }
@@ -166,6 +180,8 @@ class PlayerScreen private constructor(
         if (mode == CompanionMode.BLANK_ART) return
         val packsDir = File(context.filesDir, "packs")
         val manifest = storage.packId?.let { PackStore(packsDir).byId(it) } ?: return
+        // Not handed to the emu thread at all, so neither of its scripts runs. The game's pack choice is kept.
+        if (HardcoreMode.blocks(manifest, hardcore)) { controller.showBlocked(manifest.name); return }
         val packDir = File(packsDir, manifest.id)
         if (!controller.showPack(manifest, packDir)) return
         emu.activePackDir = packDir
@@ -294,6 +310,7 @@ class PlayerScreen private constructor(
     // ---- the quick menu and hotkeys ----
 
     private var ffSpeed = 2
+    private var rewindSpeed = 1
     private var tilt = TiltShiftSettings.default(context)
     private var integerScaling = ScaleSettings.integer(context)
 
@@ -319,27 +336,39 @@ class PlayerScreen private constructor(
             if (!hardcore) {
                 add(action(context.getString(R.string.save_state)) { slotMenu(save = true) })
                 add(action(context.getString(R.string.load_state)) { slotMenu(save = false) })
-                add(choice("Fast-forward speed", listOf(2, 3, 4), { "${it}x" }, { ffSpeed }) { ffSpeed = it; emu.ffMultiplier = it })
+                add(choice(context.getString(R.string.ff_speed, ffSpeed).substringBefore(':'), listOf(2, 3, 4), { "${it}x" }, { ffSpeed }) { ffSpeed = it; emu.ffMultiplier = it })
+                if (emu.rewindEnabled) add(choice(context.getString(R.string.rewind_speed, rewindSpeed).substringBefore(':'), (1..4).toList(), { "${it}x" }, { rewindSpeed }) {
+                    rewindSpeed = it; emu.rewindMultiplier = it
+                })
             }
-            add(choice("Shader", shaderChoices(), { it.displayName }, { savedShader }) {
+            RetroAchievements.achievements()?.takeIf { it.items.isNotEmpty() }?.let { list ->
+                add(action(context.getString(R.string.achievements_menu, list.unlocked, list.items.size)) { achievementsMenu(list) })
+            }
+            add(choice(context.getString(R.string.shader_title), shaderChoices(), { it.displayName }, { savedShader }) {
                 savedShader = it; storage.settings.put(GameSettingsKeys.SHADER, it.id); gameView.setShader(it)
             })
-            add(choice("Tilt-shift", TiltShift.entries, { it.displayName }, { tilt }) {
+            add(choice(context.getString(R.string.tilt_title), TiltShift.entries, { it.displayName }, { tilt }) {
                 tilt = it; TiltShiftSettings.setDefault(context, it); gameView.setTiltShift(it)
             })
             add(toggle("Integer scaling", { integerScaling }) {
                 integerScaling = it; ScaleSettings.setInteger(context, it); gameView.setIntegerScaling(it)
             })
-            add(choice("Aspect ratio", AspectRatio.entries, { it.displayName }, { AspectSettings.default(context) }) {
+            add(choice(context.getString(R.string.aspect_title), AspectRatio.entries, { it.displayName }, { AspectSettings.default(context) }) {
                 AspectSettings.setDefault(context, it); gameView.setAspectRatio(it)
             })
-            add(choice("Colour correction", ColorCorrection.entries, { it.displayName }, { ColorSettings.forGame(context, storage.settings) }) {
+            add(choice(context.getString(R.string.color_title), ColorCorrection.entries, { it.displayName }, { ColorSettings.forGame(context, storage.settings) }) {
                 storage.settings.put(GameSettingsKeys.COLOR, it.id); gameView.setColorCorrection(it)
             })
             if (emu.wideAvailable) add(choice("Wide view", WideMode.entries, { it.name.lowercase().replaceFirstChar(Char::uppercase) }, { emu.wideMode }) { setWide(it) })
             if (emu.ambientAvailable) add(toggle("Ambient", { emu.ambientOn }) { setAmbient(it) })
             add(action(context.getString(R.string.quit)) { quit() })
         }
+    }
+
+    /** The running game's achievements; still paused, B comes back to the quick menu. */
+    private fun achievementsMenu(list: AchievementList) {
+        openMenu(context.getString(R.string.achievements_title)) { achievementItems(context, list) }
+        menu?.onBack = ::openQuickMenu
     }
 
     private fun shaderChoices(): List<ShaderChoice> {
@@ -387,7 +416,7 @@ class PlayerScreen private constructor(
                     context.getString(R.string.quit) to { quit() },
                     context.getString(R.string.hotkey_keep_playing) to { emu.paused = menu != null || companionOverGame })
             }
-            HotkeyAction.FAST_FORWARD -> Unit
+            HotkeyAction.FAST_FORWARD, HotkeyAction.REWIND -> Unit   // held, read by the InputMapper
             HotkeyAction.QUICK_SAVE, HotkeyAction.QUICK_LOAD, HotkeyAction.NEXT_SLOT, HotkeyAction.PREV_SLOT -> {
                 if (hardcore) { toast(context.getString(R.string.hardcore_blocked)); return }
                 val slot = storage.currentSlot
@@ -520,12 +549,14 @@ class PlayerScreen private constructor(
     override fun onResume() {
         resumedAt = SystemClock.elapsedRealtime()
         emu.paused = menu != null || companionOverGame
+        emu.away = false
         refreshWritePermission?.invoke()
     }
 
     override fun onPause() {
         if (resumedAt != 0L) { GameMarksStore.addPlaytime(context, SystemClock.elapsedRealtime() - resumedAt); resumedAt = 0 }
         emu.paused = true
+        emu.away = true   // stops at once, without waiting for the hardcore pause gate
         emu.requestAutoSave()
         saveMirror?.requestOut()
     }

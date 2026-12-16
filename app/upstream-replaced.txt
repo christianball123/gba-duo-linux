@@ -58,3 +58,7 @@ player/HotkeyActions.kt
 settings/Providers.kt
 storage/SaveFolder.kt
 update/AppUpdater.kt
+# v1.0.7: Android-only (dialogs, an Activity, Android's locale APIs); the Linux screens and i18n/AppLanguage.kt take their place.
+i18n/AppLanguage.kt
+player/AchievementDialog.kt
+settings/AchievementsActivity.kt

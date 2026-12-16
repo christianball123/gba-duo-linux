@@ -56,9 +56,13 @@ class RomLibrary(private val context: Context) {
         var complete = true
         val files = folders.flatMap { tree ->
             val dir = tree.file
-            if (dir == null || !dir.isDirectory) { complete = false; emptyList() } else collectRomFiles(dir)
+            if (dir == null || !dir.isDirectory) { complete = false; emptyList() } else collectRomFiles(dir) { complete = false }
         }.distinctBy { it.canonicalPath }
-        val entries = files.mapNotNull(::readEntry).sortedBy { it.title.lowercase() }
+        val entries = files.withIndex().mapNotNull { (i, file) ->
+            // A first scan of a big card is slow: keep what is read, in case the player leaves before it ends.
+            if (i % SAVE_EVERY == SAVE_EVERY - 1) index.save()
+            readEntry(file)
+        }.sortedBy { it.title.lowercase() }
         if (complete) index.retainOnly(files.mapTo(HashSet()) { Uri.fromFile(it).toString() })
         index.save()
         return entries
@@ -87,10 +91,11 @@ class RomLibrary(private val context: Context) {
         return name
     }
 
-    private fun collectRomFiles(root: File): List<File> {
+    /** The files under [root]; [onSkipped] when a subfolder can't be listed (its games are then not forgotten). */
+    private fun collectRomFiles(root: File, onSkipped: () -> Unit): List<File> {
         val out = ArrayList<File>()
         fun walk(dir: File, depth: Int) {
-            val children = dir.listFiles() ?: return
+            val children = dir.listFiles() ?: run { onSkipped(); return }
             for (f in children) {
                 if (f.name.startsWith(".")) continue
                 if (f.isDirectory) { if (depth < MAX_DEPTH) walk(f, depth + 1) }
@@ -107,7 +112,16 @@ class RomLibrary(private val context: Context) {
         val size = file.length()
         val modified = file.lastModified()
         val header = index.header(key, size, modified) ?: run {
-            val rom = runCatching { file.inputStream().use { RomArchive.readHeader(file.name, it) } }.getOrNull() ?: return null
+            // a zip without a ROM isn't listed, nor opened again until it changes (a card of other
+            // systems' zips would be unpacked on every visit).
+            if (RomArchive.tooBigForARom(file.name, size) || index.holdsNoRom(key, size, modified)) return null
+            var opened = false
+            val read = runCatching { file.inputStream().use { opened = true; RomArchive.readHeader(file.name, it) } }
+            val rom = read.getOrNull() ?: run {
+                // A file that failed to read is tried again; one read through with no ROM in it is not.
+                if (opened && read.isSuccess) index.putNoRom(key, size, modified)
+                return null
+            }
             val parsed = RomEntry.fromHeader(rom.fileName, rom.bytes)
             RomIndex.Header(parsed.title, parsed.gameCode, parsed.platform).also { index.putHeader(key, size, modified, it) }
         }
@@ -123,6 +137,9 @@ class RomLibrary(private val context: Context) {
         }
 
         private const val MAX_DEPTH = 8
+
+        /** How many files a scan reads between writes of what it has learned. */
+        private const val SAVE_EVERY = 25
         private const val KEY_FOLDERS = "folder_uris"
     }
 }

@@ -61,6 +61,9 @@ import com.khumam.gbaduo.storage.SaveFolder
 import com.khumam.gbaduo.storage.SaveLibrary
 import com.khumam.gbaduo.storage.FileSyncDir
 import android.net.Uri
+import com.khumam.gbaduo.i18n.AppLanguage
+import com.khumam.gbaduo.i18n.Language
+import com.khumam.gbaduo.i18n.PackText
 import java.io.File
 
 /** Upstream's settings activities as controller menus. */
@@ -117,6 +120,16 @@ object Settings {
             },
 
             header(s(R.string.settings_group_more)),
+            choice(s(R.string.language_title), AppLanguage.entries.toList(), { s(languageName(it)) }, { Language.get(c) },
+                hint = { s(R.string.language_summary) }) {
+                if (it != Language.get(c)) {
+                    Language.set(c, it)
+                    Language.apply(c)
+                    PackText.configure(c)
+                    // Every open screen builds its texts again in the new language.
+                    App.relayout()
+                }
+            },
             action(s(R.string.ra_title), {
                 when (val st = RetroAchievements.state) {
                     is RetroAchievements.State.LoggedIn -> s(R.string.ra_logged_in_as, st.displayName, st.score)
@@ -129,6 +142,12 @@ object Settings {
             action("Quit GBADuo") { App.quit() },
         )
     }.also { RetroAchievements.init(c) }
+
+    private fun languageName(language: AppLanguage) = when (language) {
+        AppLanguage.SYSTEM -> R.string.language_system
+        AppLanguage.ENGLISH -> R.string.language_english
+        AppLanguage.SPANISH -> R.string.language_spanish
+    }
 
     private fun companionTitle(m: CompanionMode) = s(when (m) {
         CompanionMode.OFF -> R.string.companion_off

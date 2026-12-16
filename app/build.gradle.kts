@@ -90,24 +90,37 @@ val generateResources by tasks.registering {
             return b.toString()
         }
         fun lit(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t").replace("$", "\\$") + "\""
-        val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File(res, "values/strings.xml"))
-        val strings = LinkedHashMap<String, String>()
-        val plurals = LinkedHashMap<String, Map<String, String>>()
-        val nodes = doc.documentElement.childNodes
-        for (i in 0 until nodes.length) {
-            val n = nodes.item(i) as? org.w3c.dom.Element ?: continue
-            when (n.tagName) {
-                "string" -> strings[n.getAttribute("name")] = unescape(n.textContent)
-                "plurals" -> {
-                    val items = n.getElementsByTagName("item")
-                    plurals[n.getAttribute("name")] = (0 until items.length).associate { j ->
-                        val e = items.item(j) as org.w3c.dom.Element
-                        e.getAttribute("quantity") to unescape(e.textContent)
+        /** A strings.xml: its strings and plurals ("@string/x" references are resolved by the caller). */
+        fun parse(file: File): Pair<LinkedHashMap<String, String>, LinkedHashMap<String, Map<String, String>>> {
+            val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
+            val strings = LinkedHashMap<String, String>()
+            val plurals = LinkedHashMap<String, Map<String, String>>()
+            val nodes = doc.documentElement.childNodes
+            for (i in 0 until nodes.length) {
+                val n = nodes.item(i) as? org.w3c.dom.Element ?: continue
+                when (n.tagName) {
+                    "string" -> strings[n.getAttribute("name")] = unescape(n.textContent)
+                    "plurals" -> {
+                        val items = n.getElementsByTagName("item")
+                        plurals[n.getAttribute("name")] = (0 until items.length).associate { j ->
+                            val e = items.item(j) as org.w3c.dom.Element
+                            e.getAttribute("quantity") to unescape(e.textContent)
+                        }
                     }
                 }
             }
+            return strings to plurals
         }
+        val (strings, plurals) = parse(File(res, "values/strings.xml"))
         for ((k, v) in strings.toMap()) if (v.startsWith("@string/")) strings[k] = strings[v.removePrefix("@string/")] ?: v
+        // Translations: values-<language>/strings.xml (values-es, values-pt-rBR, ...), looked up before the default.
+        val locales = res.listFiles()!!.filter { it.isDirectory && Regex("""values-[a-z]{2,3}(-r[A-Z]{2})?""").matches(it.name) && File(it, "strings.xml").isFile }
+            .sortedBy { it.name }.associate { dir ->
+                val code = dir.name.removePrefix("values-").replace("-r", "-")
+                val (ls, lp) = parse(File(dir, "strings.xml"))
+                for ((k, v) in ls.toMap()) if (v.startsWith("@string/")) ls[k] = ls[v.removePrefix("@string/")] ?: strings[v.removePrefix("@string/")] ?: v
+                code to (ls.filterKeys { it in strings } to lp.filterKeys { it in plurals })
+            }
         val used = HashMap<String, MutableSet<String>>()
         upstreamJava.walkTopDown().filter { it.extension == "kt" }.forEach { f ->
             Regex("""\bR\.(\w+)\.(\w+)""").findAll(f.readText()).forEach { used.getOrPut(it.groupValues[1]) { sortedSetOf() } += it.groupValues[2] }
@@ -130,14 +143,38 @@ val generateResources by tasks.registering {
         for ((k, v) in strings) sb.append("        ${ids["string/$k"]} to ${lit(v)},\n")
         sb.append("    )\n    @JvmField val pluralTable: Map<Int, Map<String, String>> = hashMapOf(\n")
         for ((k, v) in plurals) sb.append("        ${ids["plurals/$k"]} to mapOf(${v.entries.joinToString { "${lit(it.key)} to ${lit(it.value)}" }}),\n")
-        sb.append("    )\n}\n")
+        sb.append("    )\n")
+        // One object per language, so no class initialiser grows past the JVM's 64 KB method limit.
+        sb.append("    @JvmField val localeNames: List<String> = listOf(${locales.keys.joinToString { lit(it) }})\n")
+        sb.append("    fun localeStrings(code: String): Map<Int, String>? = when (code) {\n")
+        for (code in locales.keys) sb.append("        ${lit(code)} -> Locale_${code.replace('-', '_')}.strings\n")
+        sb.append("        else -> null\n    }\n")
+        sb.append("    fun localePlurals(code: String): Map<Int, Map<String, String>>? = when (code) {\n")
+        for (code in locales.keys) sb.append("        ${lit(code)} -> Locale_${code.replace('-', '_')}.plurals\n")
+        sb.append("        else -> null\n    }\n}\n")
+        for ((code, tables) in locales) {
+            sb.append("\n@Suppress(\"ClassName\")\ninternal object Locale_${code.replace('-', '_')} {\n    val strings: Map<Int, String> = hashMapOf(\n")
+            for ((k, v) in tables.first) sb.append("        ${ids["string/$k"]} to ${lit(v)},\n")
+            sb.append("    )\n    val plurals: Map<Int, Map<String, String>> = hashMapOf(\n")
+            for ((k, v) in tables.second) sb.append("        ${ids["plurals/$k"]} to mapOf(${v.entries.joinToString { "${lit(it.key)} to ${lit(it.value)}" }}),\n")
+            sb.append("    )\n}\n")
+        }
         val dir = out.get().asFile.resolve("com/khumam/gbaduo").apply { mkdirs() }
         dir.resolve("R.kt").writeText(sb.toString())
         val version = Regex("""versionName = "([^"]+)"""").find(File(upstream, "app/build.gradle.kts").readText())?.groupValues?.get(1) ?: "0"
         val code = Regex("""versionCode = (\d+)""").find(File(upstream, "app/build.gradle.kts").readText())?.groupValues?.get(1) ?: "0"
+        // Upstream's own buildConfigField flags too (the first value given for each), so a new one needs no change here.
+        val types = mapOf("boolean" to "Boolean", "int" to "Int", "long" to "Long", "String" to "String", "float" to "Float")
+        val fields = LinkedHashMap<String, String>()
+        Regex("""buildConfigField\(\s*"(\w+)"\s*,\s*"(\w+)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*\)""").findAll(File(upstream, "app/build.gradle.kts").readText()).forEach { m ->
+            val (type, name, value) = m.destructured
+            val kt = types[type] ?: return@forEach
+            fields.putIfAbsent(name, "    const val $name: $kt = ${value.replace("\\\"", "\"")}\n")
+        }
         dir.resolve("BuildConfig.kt").writeText(
             "package com.khumam.gbaduo\n\nobject BuildConfig {\n    const val VERSION_NAME = \"$version\"\n    const val VERSION_CODE = $code\n" +
-                "    const val APPLICATION_ID = \"com.khumam.gbaduo\"\n    const val DEBUG = false\n    const val BUILD_TYPE = \"release\"\n}\n")
+                "    const val APPLICATION_ID = \"com.khumam.gbaduo\"\n    const val DEBUG = false\n    const val BUILD_TYPE = \"release\"\n" +
+                fields.values.joinToString("") + "}\n")
     }
 }
 kotlin.sourceSets["main"].kotlin.srcDir(generateResources)

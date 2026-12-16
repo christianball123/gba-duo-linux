@@ -32,6 +32,9 @@ fun main(argv: Array<String>) {
     System.setProperty("skiko.renderApi", "SOFTWARE")
     val args = parseArgs(argv)
     Updater.argv = argv
+    // Upstream's start-up (GbaDuoApp): the chosen language for its screens and for companion pack texts.
+    com.khumam.gbaduo.i18n.Language.apply(App.context)
+    com.khumam.gbaduo.i18n.PackText.configure(App.context)
     App.start(args) {
         val rom = args.launch
         if (rom != null) {

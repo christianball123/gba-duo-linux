@@ -238,9 +238,9 @@ class LibraryScreen : Screen {
             }
             selectedEntry()?.let { Info(it) }
             if (shown.isNotEmpty()) {
-                Hints("A" to context.getString(R.string.play), "X" to "Options", "Y" to "Pack", "L2 R2" to "Filter", "SELECT" to "Favorite", "START" to "Settings")
+                Hints("A" to context.getString(R.string.play), "X" to "Options", "Y" to context.getString(R.string.hint_pack), "L2 R2" to context.getString(R.string.hint_filter), "SELECT" to context.getString(R.string.hint_favorite), "START" to context.getString(R.string.settings_title))
             } else {
-                Hints("A" to context.getString(R.string.add_rom_folder), "START" to "Settings", "B B" to "Quit")
+                Hints("A" to context.getString(R.string.add_rom_folder), "START" to context.getString(R.string.settings_title), "B B" to "Quit")
             }
         }
     }

@@ -218,13 +218,14 @@ fun MenuPage(title: String, state: MenuState, subtitle: String? = null, side: (@
             MenuList(state, Modifier.weight(1f).fillMaxHeight())
             side?.let { Spacer(Modifier.width(20.dp)); Box(Modifier.weight(0.8f).fillMaxHeight()) { it() } }
         }
-        Hints("A" to "Select", "◂ ▸" to "Change", "B" to "Back")
+        Hints("A" to App.context.getString(com.khumam.gbaduo.R.string.hint_select), "◂ ▸" to App.context.getString(com.khumam.gbaduo.R.string.hint_change), "B" to App.context.getString(com.khumam.gbaduo.R.string.hint_back))
     }
 }
 
 /** A [Screen] that is one Compose page, full window. */
 open class ComposeScreen(private val content: @Composable () -> Unit) : Screen {
-    protected val layer = ComposeLayer(App.width, App.height, App.density, content)
+    // Keyed on the language, so a change of language builds every text again (Settings > Language).
+    protected val layer = ComposeLayer(App.width, App.height, App.density) { androidx.compose.runtime.key(App.languageRevision) { content() } }
     override val needsDraw: Boolean get() = layer.needsRender
     override fun draw(w: Int, h: Int) {
         layer.resize(w, h, App.density)

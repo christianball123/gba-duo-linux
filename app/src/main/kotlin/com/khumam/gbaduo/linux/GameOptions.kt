@@ -2,7 +2,9 @@ package com.khumam.gbaduo.linux
 
 import com.khumam.gbaduo.BuildConfig
 import com.khumam.gbaduo.R
+import com.khumam.gbaduo.achievements.AchievementList
 import com.khumam.gbaduo.achievements.HardcoreMode
+import com.khumam.gbaduo.achievements.RetroAchievements
 import com.khumam.gbaduo.cheats.ActiveCheat
 import com.khumam.gbaduo.cheats.CheatCatalog
 import com.khumam.gbaduo.cheats.CheatCatalogEntry
@@ -115,6 +117,12 @@ object GameOptions {
                     onChanged()
                 },
                 header(context.getString(R.string.cheats_title)),
+                action(context.getString(R.string.achievements_title), { achievementsText(storage) },
+                    enabled = { savedAchievements(storage)?.let { it.items.isNotEmpty() || it.notice != null } == true }) {
+                    savedAchievements(storage)?.let { list ->
+                        App.push(MenuScreen(context.getString(R.string.achievements_title), title) { achievementItems(context, list) })
+                    }
+                },
                 action(context.getString(R.string.cheats_title),
                     { GameCheats(storage.dir, HardcoreMode.cheatAccess(context).generation).active().size.takeIf { it > 0 }?.let { "$it on" } },
                     hint = { context.getString(if (HardcoreMode.enabled(context)) R.string.cheats_hardcore else R.string.cheats_game_settings) },
@@ -164,6 +172,21 @@ object GameOptions {
         }
     }
 
+    /** What was recorded the last time this game was played, by the account in use now. */
+    private fun savedAchievements(storage: GameStorage): AchievementList? {
+        RetroAchievements.init(context)
+        return AchievementList.load(File(storage.dir, AchievementList.FILE_NAME), RetroAchievements.storedUsername)
+    }
+
+    private fun achievementsText(storage: GameStorage): String {
+        val list = savedAchievements(storage)
+        return when {
+            list == null -> context.getString(R.string.achievements_none)
+            list.items.isEmpty() -> list.notice?.title ?: context.getString(R.string.ra_no_achievements)
+            else -> context.getString(R.string.achievements_summary, list.unlocked, list.items.size, list.earnedPoints, list.points)
+        }
+    }
+
     private fun importSave(storage: GameStorage, f: File) {
         val bytes = runCatching { f.inputStream().use(SaveImport::readCapped) }.getOrNull()
         if (bytes == null || !SaveImport.isValid(bytes)) { toast(context.getString(R.string.save_load_invalid), long = true); return }
@@ -191,6 +214,16 @@ object GameOptions {
     fun companionPack(entry: RomEntry, library: RomLibrary) = withStorage(entry, library) { _, storage -> companionPack(entry, storage) {} }
 
     /** No pack, the installed packs for this game, Import a .zip, Get from the web. The one in use has the cursor. */
+    /** Gives the game [pack], unless hardcore blocks it (says so then, and returns false). */
+    private fun assignPack(storage: GameStorage, pack: com.khumam.gbaduo.companion.PackManifest): Boolean {
+        if (HardcoreMode.blocks(pack, HardcoreMode.enabled(context))) {
+            toast(context.getString(R.string.pack_blocked_hardcore), long = true)
+            return false
+        }
+        storage.packId = pack.id
+        return true
+    }
+
     fun companionPack(entry: RomEntry, storage: GameStorage, changed: () -> Unit) {
         Background.io({ PackStore(packsDir).matching(entry.gameCode, storage.crc32) }) { r ->
             val matches = r.getOrDefault(emptyList())
@@ -200,22 +233,22 @@ object GameOptions {
                 add(context.getString(R.string.no_pack) to { storage.packId = null; changed() })
                 for (pack in matches) {
                     val label = when {
-                        pack.canWriteMemory && hardcore -> "${pack.name} · ${context.getString(R.string.pack_read_only_hardcore)}"
+                        HardcoreMode.blocks(pack, hardcore) -> "${pack.name} · ${context.getString(R.string.pack_blocked_hardcore)}"
                         pack.canWriteMemory -> "${pack.name} · ${context.getString(R.string.pack_modifies_game)}"
                         else -> pack.name
                     }
-                    add(label to { storage.packId = pack.id; changed(); toast(pack.name) })
+                    add(label to { if (assignPack(storage, pack)) { changed(); toast(pack.name) } })
                 }
                 add(context.getString(R.string.import_pack) to {
                     App.push(FileBrowser(context.getString(R.string.import_pack), pickFolder = false, start = null, extensions = setOf("zip")) { zip ->
                         Background.io({ PackInstaller.install(zip, packsDir) }) { res ->
-                            res.onSuccess { m -> storage.packId = m.id; changed(); toast(m.name) }
+                            res.onSuccess { m -> if (assignPack(storage, m)) { changed(); toast(m.name) } }
                                 .onFailure { e -> toast(context.getString(R.string.pack_import_failed, e.message), long = true) }
                         }
                     })
                 })
                 add(context.getString(R.string.pack_web_get) to {
-                    App.push(PackCatalogPage(entry.gameCode, GameTitle.display(entry.fileName, entry.title)) { id -> storage.packId = id; changed() })
+                    App.push(PackCatalogPage(entry.gameCode, GameTitle.display(entry.fileName, entry.title)) { id -> PackStore(packsDir).byId(id)?.let { if (assignPack(storage, it)) changed() } })
                 })
             }
             val current = matches.indexOfFirst { it.id == assigned } + 1

@@ -1,5 +1,7 @@
 package com.khumam.gbaduo.linux
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.content.App as AndroidApp
 import androidx.compose.ui.input.pointer.PointerEventType
 import org.lwjgl.opengles.GLES
@@ -132,6 +134,18 @@ object App {
     }
 
     fun quit() { running = false }
+
+    /** Bumped when the language changes; every [ComposeScreen] reads it. */
+    var languageRevision by androidx.compose.runtime.mutableStateOf(0)
+        private set
+
+    /** After a language change: open screens build their texts again. */
+    fun relayout() {
+        languageRevision++
+        for (s in stack) (s as? MenuScreen)?.state?.rebuild()
+        top?.onResume()
+        forceDraw = true
+    }
     fun requestDraw() { forceDraw = true }
 
     private var cursorShown = false

@@ -91,7 +91,7 @@ class FileBrowser(
                 Txt(dir.path, Theme.body(12.sp, Theme.faint), maxLines = 1)
             }
             Box(Modifier.weight(1f).padding(horizontal = 20.dp)) { MenuList(state, Modifier.fillMaxSize()) }
-            Hints("A" to "Open", "◂" to "Up", "Y" to "Drives", "B" to "Cancel")
+            Hints("A" to App.context.getString(com.khumam.gbaduo.R.string.hint_open), "◂" to "Up", "Y" to "Drives", "B" to "Cancel")
         }
     }
 
