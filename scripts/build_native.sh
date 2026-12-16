@@ -3,6 +3,6 @@
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$HERE/build/native}
-cmake -S "$HERE/native" -B "$OUT" -G Ninja -DCMAKE_BUILD_TYPE=Release >/dev/null
+cmake -S "$HERE/native" -B "$OUT" -G Ninja -DCMAKE_BUILD_TYPE=Release -DUPSTREAM_DIR="${UPSTREAM_DIR:-$HERE/work/upstream}" >/dev/null
 cmake --build "$OUT" -j"$(nproc)"
 ls -la "$OUT/libgbaduo.so"
