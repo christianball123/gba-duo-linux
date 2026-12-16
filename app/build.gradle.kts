@@ -15,7 +15,7 @@ val replaced = file("upstream-replaced.txt").readLines().map { it.trim() }.filte
 val target = providers.gradleProperty("target").getOrElse(
     if (System.getProperty("os.arch") in listOf("aarch64", "arm64")) "linux-arm64" else "linux-x64")
 val lwjglNatives = if (target == "linux-arm64") "natives-linux-arm64" else "natives-linux"
-val composeVersion = "1.6.11"
+val composeVersion = "1.5.12"
 val lwjglVersion = "3.4.3"
 
 kotlin {
@@ -28,7 +28,7 @@ sourceSets["main"].resources.srcDir(File(upstream, "app/src/main/res/font"))
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     val prefix = upstreamJava.absolutePath + "/com/khumam/gbaduo/"
     exclude { el -> el.file.absolutePath.startsWith(prefix) && el.file.absolutePath.removePrefix(prefix) in replaced }
-    compilerOptions.freeCompilerArgs.addAll("-nowarn", "-Xsuppress-version-warnings")
+    compilerOptions.freeCompilerArgs.addAll("-nowarn", "-Xsuppress-version-warnings", "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi", "-opt-in=androidx.compose.ui.ExperimentalComposeUiApi", "-opt-in=androidx.compose.ui.text.ExperimentalTextApi")
 }
 
 dependencies {
@@ -36,7 +36,7 @@ dependencies {
     implementation("org.jetbrains.compose.ui:ui:$composeVersion")
     implementation("org.jetbrains.compose.foundation:foundation:$composeVersion")
     implementation("org.jetbrains.compose.ui:ui-desktop:$composeVersion")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
     implementation("org.json:json:20231013")
     implementation("org.apache.commons:commons-compress:1.27.1")
     implementation("org.tukaani:xz:1.10")
@@ -54,7 +54,7 @@ configurations.all {
     resolutionStrategy.dependencySubstitution { }
 }
 dependencies {
-    val skiko = "0.8.4"
+    val skiko = "0.7.85.4"
     runtimeOnly("org.jetbrains.skiko:skiko-awt-runtime-$target:$skiko")
 }
 

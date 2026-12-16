@@ -102,7 +102,7 @@ class AudioTrack private constructor(private val rate: Int, private val capacity
             ensureAudio()
             return MemoryStack.stackPush().use { s ->
                 val spec = SDL_AudioSpec.malloc(s)
-                if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, spec, null)) spec.freq() else 48000
+                if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, spec, s.mallocInt(1)) && spec.freq() > 0) spec.freq() else 48000
             }
         }
 
