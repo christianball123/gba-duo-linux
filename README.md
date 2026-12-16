@@ -1,6 +1,6 @@
 # GBADuo for Linux (aarch64)
 
-A Linux port of [GBADuo](https://github.com/khumam/gba-duo) **v1.0.6**, a Game Boy Advance emulator built on mGBA with "companion"
+A Linux port of [GBADuo](https://github.com/khumam/gba-duo) (currently **v1.0.7**; new Android releases are built automatically, see *Updates*), a Game Boy Advance emulator built on mGBA with "companion"
 pages on a second screen (maps, checklists, live party and item views read from the running game). It is made for the **AYN Thor on
 ArmadaOS** and packaged as one AppImage: the game plays on the top screen, and its companion pack shows on the bottom screen with touch.
 
@@ -34,13 +34,14 @@ With `--launch`, leaving the game also closes the app, so Steam goes straight ba
 | B | Quit the app (press twice) | GBA B |
 | X | Game options (pack, shader, covers, cheats, patches, saves) | — |
 | Y | Companion pack for the game | — |
-| L2 / R2 | Change filter (all, favourites, with pack, …) | Hotkeys (Settings → Controls) |
+| L2 / R2 | Change filter (all, favourites, with pack, …) | Hold L2 to rewind, hold R2 to fast-forward (Settings → Controls → Hotkeys) |
 | R3 / Select | Mark favourite | GBA Select |
 | Start | Settings | GBA Start |
 | **Guide**, or hold **Select + Start** (0.6 s) | — | Quick menu |
 
-- **Quick menu:** resume, save and load state, fast-forward speed, shader, tilt-shift, integer scaling, aspect ratio, colour correction,
-  and quit. The game is paused while the menu is open.
+- **Quick menu:** resume, save and load state, fast-forward and rewind speed, the game's RetroAchievements, shader, tilt-shift,
+  integer scaling, aspect ratio, colour correction, and quit. The game is paused while the menu is open.
+- **Rewind** goes back up to about 15 seconds while its key is held (off in hardcore mode). With no key bound to it, no history is kept.
 - **Remapping:** Settings → Controls changes the GBA buttons and hotkeys. Swap A/B is for pads whose labels are the other way round.
 - **Keyboard:** arrows, X/Z = A/B, S/A = X/Y, Q/W = L/R, Enter = Start, Backspace = Select, Esc or F1 = quick menu.
 
@@ -64,10 +65,25 @@ The helper (`bottom/`) comes from Peanuts Native for Linux and speaks the same p
 - **Picture:** shader (built-in ones, plus the libretro slang shader library downloaded on demand), colour correction, aspect ratio,
   tilt-shift, integer scaling.
 - **Companion:** companion mode, whether packs may write to game memory, bottom-screen status.
-- **RetroAchievements:** sign in, hardcore mode.
+- **RetroAchievements:** sign in, hardcore mode. Hardcore mode also turns off packs that write to the game.
+- **Language:** System, English or Español, for upstream's screens and for companion pack texts. A few labels that exist only in the
+  Linux port are still in English.
+- **Updates:** check now, and whether to check when GBADuo starts.
 
-Per game, through **X** in the library: companion pack, shader and colour, cover, cheats (from the libretro cheat database), IPS/UPS/BPS
-patches, and save import (`.sav`, `.srm`, `.sa1`, `.dsv`).
+Per game, through **X** in the library: companion pack, shader and colour, cover, achievements (as last played), cheats (from the libretro
+cheat database), IPS/UPS/BPS patches, and save import (`.sav`, `.srm`, `.sa1`, `.dsv`).
+
+## Updates
+
+- **In the app:** when the library opens, GBADuo asks this repository's releases for a newer version and offers it (Update now, Later,
+  Skip this version). It never updates without asking. The update downloads next to the AppImage, its SHA-256 is checked, the running
+  version is kept as `GBADuo-aarch64.AppImage.old`, and GBADuo restarts into the new one. It only works when GBADuo runs from its
+  AppImage file, in a folder you can write to, and when this repository's releases can be read without signing in (a public repository).
+- **Following the Android app:** every 6 hours the `release` workflow looks for a newer GBADuo release (a new `vX.Y.Z` tag on
+  khumam/gba-duo). If there is one, it builds the port with it and smoke-tests it. If that passes, it pins the version in
+  `ci/upstream.txt` and publishes a release, which the app then offers. If the new version doesn't build (usually because upstream
+  added Android-only code that the port has to replace), nothing is published, the last release stays, and the workflow opens an
+  issue in this repository with the build log.
 
 ## Files
 
@@ -92,7 +108,7 @@ patches, and save import (`.sav`, `.srm`, `.sa1`, `.dsv`).
 **Build** (arm64 or x86_64 Linux; needs a JDK 17+, cmake, ninja, a C/C++ compiler, GLES/EGL headers, squashfs-tools, patchelf):
 
 ```
-scripts/build.sh 1.0.6.0 out                                   # out/GBADuo-<arch>.AppImage
+scripts/build.sh 1.0.7.0 out                                   # out/GBADuo-<arch>.AppImage
 xvfb-run -a scripts/smoke.sh out/GBADuo-*.AppImage /tmp/smoke  # optional check
 ```
 
