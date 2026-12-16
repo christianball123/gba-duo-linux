@@ -142,6 +142,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set +o pipefail   # collecting what failed: a missing log (no smoke test after a failed build) is fine
           {
             echo "GBADuo $UP_TAG (khumam/gba-duo \`${UP_COMMIT:0:12}\`) was released, and the port does not build or pass the smoke test with it yet."
             echo "The last release stays available, and the app keeps offering it. Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
