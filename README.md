@@ -8,7 +8,7 @@ Bring your own ROMs. No ROMs or BIOS files are included or downloaded.
 
 ## Install on ArmadaOS
 
-1. Download `GBADuo-aarch64.AppImage` from this repository's releases (tags start with `gbaduo-v`). Copy it to the Thor, for example to
+1. Download `GBADuo-aarch64.AppImage` from this repository's releases. Copy it to the Thor, for example to
    `/var/home/armada/AppImages/`. Make it executable with `chmod +x`, or in Dolphin with Properties → Permissions.
 2. Start it. The library is empty the first time: press **A** to pick your ROM folder. The browser shows your home folder, `~/ROMs`,
    `Downloads` and SD cards and USB sticks under `/run/media`. Press **Y** to jump between them.
@@ -54,7 +54,7 @@ Get packs with **Y** in the library: install from the online catalog, or import 
 - **Turning it off:** Settings → Companion sets the companion mode. Settings → Companion → Bottom screen shows what the link is doing.
 
 The bottom page is drawn by the app into shared memory. A small helper, `gbaduo-bottom`, puts it on the panel and sends touches back.
-The helper is the same one Peanuts Native uses, and its log is at `/tmp/gbaduo-bottom-<uid>.log`.
+The helper (`bottom/`) comes from Peanuts Native for Linux and speaks the same protocol. Its log is at `/tmp/gbaduo-bottom-<uid>.log`.
 
 ## Settings
 
@@ -96,7 +96,7 @@ scripts/build.sh 1.0.6.0 out                                   # out/GBADuo-<arc
 xvfb-run -a scripts/smoke.sh out/GBADuo-*.AppImage /tmp/smoke  # optional check
 ```
 
-The `gba-duo` workflow builds and smoke-tests it on GitHub's arm64 runner for every change.
+The `release` workflow builds and smoke-tests it on GitHub's arm64 runner for every push, and publishes a release from `main`.
 
 ## Known limits
 

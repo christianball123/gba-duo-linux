@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # Builds gbaduo-bottom: the window on the AYN Thor's bottom screen that shows the companion while a game runs.
-# It is this repo's peanuts-bottom (runtime/src/peanuts_bottom.c, same shared-memory protocol, pnl_bottom.h), built
+# Its source is bottom/ (Peanuts Native for Linux's peanuts-bottom, same shared-memory protocol, pnl_bottom.h), built
 # against the SDL3 that LWJGL ships, so the AppImage carries one libSDL3.so.0 for both the app and the helper.
 #
 #   scripts/build_bottom.sh <libSDL3.so dir> <out dir>
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-REPO=$(cd "$HERE/.." && pwd)
 LIBDIR=${1:?directory holding libSDL3.so (from the lwjgl-sdl natives jar)}
 OUT=${2:?output directory}
 WORK=${WORK:-$HERE/work}
@@ -23,8 +22,8 @@ fi
 
 SDL_LIB=$(ls "$LIBDIR"/libSDL3.so* | head -n1)
 "$CC" -O2 -g -Wall -D_GNU_SOURCE \
-    -I"$WORK/sdl3-headers/include" -I"$REPO/runtime/src" \
-    -o "$OUT/gbaduo-bottom" "$REPO/runtime/src/peanuts_bottom.c" \
+    -I"$WORK/sdl3-headers/include" -I"$HERE/bottom" \
+    -o "$OUT/gbaduo-bottom" "$HERE/bottom/gbaduo_bottom.c" \
     "$SDL_LIB" -ldl -lm \
     -Wl,-z,noexecstack -Wl,--build-id -Wl,-rpath,'$ORIGIN/../lib'
 echo "built $OUT/gbaduo-bottom (needs $(readelf -d "$OUT/gbaduo-bottom" | grep -o 'libSDL3[^]]*'))"

@@ -11,7 +11,7 @@ import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
 
 /**
- * The AYN Thor's bottom screen. As in Peanuts Native for Linux (whose `pnl_bottom.h` link this speaks), a small separate
+ * The AYN Thor's bottom screen. As in Peanuts Native for Linux (whose `pnl_bottom.h` link this speaks, see bottom/), a small separate
  * program, gbaduo-bottom, holds the window there: in ArmadaOS Game Mode the bottom screen is its own Xwayland display,
  * reached only through `armada-run-bottom`. This side writes the page's pixels into a shared file and reads the fingers back.
  */

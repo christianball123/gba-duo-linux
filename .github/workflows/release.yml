@@ -1,0 +1,73 @@
+# Builds GBADuo for Linux on GitHub's native arm64 runner and smoke-tests the AppImage under Xvfb.
+# Every push builds it and keeps the AppImage as a workflow artifact. A push to main, or a manual run with "publish" set,
+# also publishes it as a release tagged v<upstream version>.<run>.
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a release after the build'
+        type: boolean
+        default: false
+  push:
+    paths-ignore: ['**.md', 'LICENSE']
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-
+      - name: packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q cmake ninja-build squashfs-tools patchelf unzip xvfb xauth python3-pil \
+            libgles-dev libegl-dev libegl-mesa0 libgl1-mesa-dri
+      - name: build
+        run: |
+          tag=$(sed -n 's/^tag=v//p' ci/upstream.txt)
+          v="$tag.${{ github.run_number }}"
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          scripts/build.sh "$v" out
+      - name: smoke test
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" scripts/smoke.sh out/GBADuo-aarch64.AppImage "$RUNNER_TEMP/smoke"
+      - name: smoke test screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-${{ env.VERSION }}
+          path: ${{ runner.temp }}/smoke/shots
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GBADuo-aarch64-${{ env.VERSION }}
+          path: |
+            out/GBADuo-aarch64.AppImage
+            out/GBADuo-aarch64.AppImage.sha256
+      - name: publish
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          up=$(sed -n 's/^tag=//p' ci/upstream.txt); upc=$(sed -n 's/^commit=//p' ci/upstream.txt)
+          cat > out/notes.md <<EOF
+          GBADuo $up (khumam/gba-duo ${upc:0:12}) for Linux on arm64, with the bottom-screen companion for the AYN Thor.
+          Built from ${GITHUB_SHA:0:12}. Install and use: see README.md.
+          EOF
+          gh release create "v$VERSION" out/GBADuo-aarch64.AppImage out/GBADuo-aarch64.AppImage.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "GBADuo for Linux $VERSION" --notes-file out/notes.md
