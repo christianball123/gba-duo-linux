@@ -1,25 +1,66 @@
 # Builds GBADuo for Linux on GitHub's native arm64 runner and smoke-tests the AppImage under Xvfb.
-# Every push builds it and keeps the AppImage as a workflow artifact. A push to main, or a manual run with "publish" set,
-# also publishes it as a release tagged v<upstream version>.<run>.
+#
+# - Every push builds the pinned upstream release (ci/upstream.txt) and keeps the AppImage as a workflow artifact; a push to main
+#   also publishes it as release v<upstream version>.<run>.
+# - Every 6 hours (and on a manual run) it looks for a newer GBADuo release on khumam/gba-duo. If there is one, it builds the port
+#   with it; when that builds and passes the smoke test, the new version is pinned on main and published, and the app's updater
+#   offers it. When it fails, nothing is published, the last release stays, and an issue with the log is opened. While that
+#   issue is open the same version is not tried again; close it (after fixing the port) to let the next check retry.
 name: release
 on:
+  schedule:
+    - cron: '41 */6 * * *'
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish a release after the build'
+        description: 'Publish a release even when upstream has nothing new'
         type: boolean
         default: false
   push:
     paths-ignore: ['**.md', 'LICENSE']
 permissions:
   contents: write
+  issues: write
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.c.outputs.build }}
+      follow: ${{ steps.c.outputs.follow }}
+      tag: ${{ steps.c.outputs.tag }}
+      commit: ${{ steps.c.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r tag commit < <(scripts/upstream_latest.sh)
+          pinned=$(sed -n 's/^tag=//p' ci/upstream.txt)
+          newer=false
+          if [ "$tag" != "$pinned" ] && [ "$(printf '%s\n%s\n' "$pinned" "$tag" | sort -V | tail -n1)" = "$tag" ]; then newer=true; fi
+          follow=false; build=true
+          if [ "${{ github.event_name }}" != push ]; then
+            follow=$newer
+            # a newer version that already failed: its open issue says so, and it is not built again until that is closed
+            known=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"GBADuo $tag\" in:title" --json number -q length)
+            if $newer && [ "${known:-0}" != 0 ]; then follow=false; echo "GBADuo $tag already failed (open issue): not retried"; fi
+            if [ "${{ github.event_name }}" = schedule ]; then build=$follow; fi
+          fi
+          echo "upstream: newest $tag ($commit), pinned $pinned; follow=$follow build=$build"
+          { echo "tag=$tag"; echo "commit=$commit"; echo "follow=$follow"; echo "build=$build"; } >> "$GITHUB_OUTPUT"
   build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
+    env:
+      FOLLOW: ${{ needs.check.outputs.follow }}
+      UP_TAG: ${{ needs.check.outputs.tag }}
+      UP_COMMIT: ${{ needs.check.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -38,19 +79,24 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q cmake ninja-build squashfs-tools patchelf unzip xvfb xauth python3-pil \
             libgles-dev libegl-dev libegl-mesa0 libgl1-mesa-dri
+      - name: follow the new upstream release
+        if: env.FOLLOW == 'true'
+        run: |
+          sed -i "s/^tag=.*/tag=$UP_TAG/; s/^commit=.*/commit=$UP_COMMIT/" ci/upstream.txt
+          cat ci/upstream.txt
       - name: build
         run: |
           tag=$(sed -n 's/^tag=v//p' ci/upstream.txt)
           v="$tag.${{ github.run_number }}"
           echo "VERSION=$v" >> "$GITHUB_ENV"
-          scripts/build.sh "$v" out
+          scripts/build.sh "$v" out 2>&1 | tee "$RUNNER_TEMP/build.log"
       - name: smoke test
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" scripts/smoke.sh out/GBADuo-aarch64.AppImage "$RUNNER_TEMP/smoke"
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" scripts/smoke.sh out/GBADuo-aarch64.AppImage "$RUNNER_TEMP/smoke" 2>&1 | tee "$RUNNER_TEMP/smoke.log"
       - name: smoke test screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-${{ env.VERSION }}
+          name: smoke-${{ github.run_number }}
           path: ${{ runner.temp }}/smoke/shots
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
@@ -60,14 +106,45 @@ jobs:
             out/GBADuo-aarch64.AppImage
             out/GBADuo-aarch64.AppImage.sha256
       - name: publish
-        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+        # only from main: a test run on another branch builds and reports, but never pins or publishes
+        if: github.ref == 'refs/heads/main' && (env.FOLLOW == 'true' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          target=$GITHUB_SHA
+          if [ "$FOLLOW" = true ]; then
+            # pin the version just built on main; if main moved meanwhile, publish nothing: the next check builds it again
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -q -m "Follow upstream GBADuo $UP_TAG" ci/upstream.txt
+            git push origin HEAD:refs/heads/main
+            target=$(git rev-parse HEAD)
+          fi
           up=$(sed -n 's/^tag=//p' ci/upstream.txt); upc=$(sed -n 's/^commit=//p' ci/upstream.txt)
           cat > out/notes.md <<EOF
           GBADuo $up (khumam/gba-duo ${upc:0:12}) for Linux on arm64, with the bottom-screen companion for the AYN Thor.
-          Built from ${GITHUB_SHA:0:12}. Install and use: see README.md.
+          Built from ${target:0:12}. Install and use: see README.md. GBADuo itself offers this update when the library opens.
           EOF
           gh release create "v$VERSION" out/GBADuo-aarch64.AppImage out/GBADuo-aarch64.AppImage.sha256 \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "GBADuo for Linux $VERSION" --notes-file out/notes.md
+            --repo "$GITHUB_REPOSITORY" --target "$target" --title "GBADuo for Linux $VERSION" --notes-file out/notes.md
+          # a version that failed before and builds now: its issue is done
+          for n in $(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"GBADuo $up\" in:title" --json number -q '.[].number'); do
+            gh issue close "$n" --repo "$GITHUB_REPOSITORY" --comment "Built and published as v$VERSION."
+          done
+      - name: report a new upstream release that does not build
+        if: failure() && env.FOLLOW == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "GBADuo $UP_TAG (khumam/gba-duo \`${UP_COMMIT:0:12}\`) was released, and the port does not build or pass the smoke test with it yet."
+            echo "The last release stays available, and the app keeps offering it. Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo
+            echo "To port it: \`scripts/upstream_latest.sh --pin\`, then fix what fails (often upstream added Android-only files: list them in"
+            echo "\`app/upstream-replaced.txt\` and give the Linux app their features), push, and close this issue."
+            echo
+            echo '```'
+            grep -hE '^e: |error|FAIL' "$RUNNER_TEMP/build.log" "$RUNNER_TEMP/smoke.log" 2>/dev/null | sed "s#$GITHUB_WORKSPACE/##g" | head -60
+            echo '```'
+          } > "$RUNNER_TEMP/issue.md"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "GBADuo $UP_TAG doesn't build for Linux yet" --body-file "$RUNNER_TEMP/issue.md"
