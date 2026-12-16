@@ -1,0 +1,12 @@
+#!/bin/sh
+# GBADuo for Linux: the bundled Java runtime runs the app; libgbaduo, SDL3 and LWJGL's libraries come from usr/lib.
+HERE=$(dirname "$(readlink -f "$0")")
+export APPDIR="${APPDIR:-$HERE}"
+L="$APPDIR/usr/lib"
+export LD_LIBRARY_PATH="$L${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$L/jre/bin/java" \
+    -Xms64m -Xmx768m \
+    -Djava.library.path="$L" -Dorg.lwjgl.librarypath="$L" \
+    -Dgbaduo.bin="$APPDIR/usr/bin" \
+    -Djava.awt.headless=true -Dfile.encoding=UTF-8 \
+    -cp "$APPDIR/usr/share/gbaduo/lib/*" com.khumam.gbaduo.linux.MainKt "$@"

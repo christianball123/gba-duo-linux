@@ -1,6 +1,7 @@
 package com.khumam.gbaduo.linux
 
 import org.lwjgl.opengles.GLES20.*
+import org.lwjgl.opengles.GLES30
 import org.lwjgl.system.MemoryUtil
 import java.nio.ByteBuffer
 import java.nio.FloatBuffer
@@ -10,7 +11,7 @@ import java.nio.FloatBuffer
  * GameView keeps its texture bound and its program in use between frames, so every call here puts those back.
  */
 object GlQuad {
-    private val saved = IntArray(4)
+    private val saved = IntArray(9)
     private fun save() {
         val v = IntArray(1)
         glGetIntegerv(GL_ACTIVE_TEXTURE, v); saved[0] = v[0]
@@ -18,6 +19,18 @@ object GlQuad {
         glGetIntegerv(GL_TEXTURE_BINDING_2D, v); saved[1] = v[0]
         glGetIntegerv(GL_CURRENT_PROGRAM, v); saved[2] = v[0]
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, v); saved[3] = v[0]
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, v); saved[4] = v[0]
+        if (App.es3) {
+            // The slang shader chain (ES3) leaves a vertex array object and pixel buffers bound: client-side vertices and
+            // texture uploads from memory only work with neither.
+            glGetIntegerv(GLES30.GL_VERTEX_ARRAY_BINDING, v); saved[5] = v[0]
+            glGetIntegerv(GLES30.GL_PIXEL_UNPACK_BUFFER_BINDING, v); saved[6] = v[0]
+            glGetIntegerv(GLES30.GL_UNPACK_ROW_LENGTH, v); saved[7] = v[0]
+            GLES30.glBindVertexArray(0)
+            glBindBuffer(GLES30.GL_PIXEL_UNPACK_BUFFER, 0)
+            glPixelStorei(GLES30.GL_UNPACK_ROW_LENGTH, 0)
+        }
+        glGetIntegerv(GL_UNPACK_ALIGNMENT, v); saved[8] = v[0]
     }
     private fun restore() {
         glActiveTexture(GL_TEXTURE0)
@@ -25,6 +38,13 @@ object GlQuad {
         glActiveTexture(saved[0])
         glUseProgram(saved[2])
         glBindFramebuffer(GL_FRAMEBUFFER, saved[3])
+        glPixelStorei(GL_UNPACK_ALIGNMENT, saved[8])
+        if (App.es3) {
+            GLES30.glBindVertexArray(saved[5])
+            glBindBuffer(GLES30.GL_PIXEL_UNPACK_BUFFER, saved[6])
+            glPixelStorei(GLES30.GL_UNPACK_ROW_LENGTH, saved[7])
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, saved[4])
     }
 
     private var program = 0

@@ -36,6 +36,8 @@ class BottomLink(private val onTouch: (PointerEventType, Float, Float) -> Unit) 
         private set
     var panelH = 0
         private set
+    /** A crash or quit without [close]: still remove the file and the window. (Declared before init, which registers it.) */
+    private val exitHook = Thread { path.delete(); process?.destroy(); adopted?.destroy() }
 
     init {
         val dir = listOf("/dev/shm", System.getenv("XDG_RUNTIME_DIR"), "/tmp").firstOrNull { it != null && File(it).canWrite() }!!
@@ -49,6 +51,7 @@ class BottomLink(private val onTouch: (PointerEventType, Float, Float) -> Unit) 
         map.putInt(OFF_VERSION, VERSION)
         map.putInt(OFF_HOST_PID, ProcessHandle.current().pid().toInt())
         VarHandle.fullFence()
+        Runtime.getRuntime().addShutdownHook(exitHook)
     }
 
 
@@ -65,6 +68,7 @@ class BottomLink(private val onTouch: (PointerEventType, Float, Float) -> Unit) 
             .redirectOutput(if (tries > 1) ProcessBuilder.Redirect.appendTo(log) else ProcessBuilder.Redirect.to(log))
         pb.environment().remove("LD_PRELOAD")
         if (viaArmada) pb.environment()["PNL_BOTTOM_ARMADA"] = "1"
+        pb.environment()["PNL_BOTTOM_TITLE"] = "GBADuo Companion"
         // The helper's own options (PNL_BOTTOM_CRT, PNL_BOTTOM_DISPLAY...) can also be given as GBADUO_BOTTOM_*.
         for ((k, v) in System.getenv()) if (k.startsWith("GBADUO_BOTTOM_")) pb.environment()["PNL_BOTTOM_" + k.removePrefix("GBADUO_BOTTOM_")] = v
         process = runCatching { pb.start() }.onFailure { Log.w(TAG, "could not start $cmd: $it") }.getOrNull()
@@ -165,14 +169,21 @@ class BottomLink(private val onTouch: (PointerEventType, Float, Float) -> Unit) 
     fun close() {
         map.putInt(OFF_QUIT, 1)
         VarHandle.fullFence()
+        // The helper keeps its mapping after the name is gone: unlink now, so nothing is left in /dev/shm.
+        path.delete()
+        runCatching { Runtime.getRuntime().removeShutdownHook(exitHook) }
         val p = process
         val a = adopted
-        Thread {
-            Thread.sleep(1500)
+        val stop = Thread {
+            // The helper sees the quit flag and closes its window; give it a moment, then make sure.
+            val until = System.currentTimeMillis() + 1500
+            while (System.currentTimeMillis() < until && (p?.isAlive == true || a?.isAlive == true)) Thread.sleep(50)
             p?.takeIf { it.isAlive }?.destroy()
             a?.takeIf { it.isAlive }?.destroy()
-            path.delete()
-        }.apply { isDaemon = false }.start()
+        }
+        stop.start()
+        // Leaving the app straight from a game: the JVM waits for the helper to be gone.
+        runCatching { Runtime.getRuntime().addShutdownHook(Thread { stop.join(2000) }) }
     }
 
     companion object {

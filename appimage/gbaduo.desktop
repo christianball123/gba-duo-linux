@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=GBADuo
+GenericName=Game Boy Advance emulator
+Comment=GBA, GBC and GB games with a companion on the second screen (mGBA)
+Exec=gbaduo %f
+Icon=gbaduo
+Categories=Game;Emulator;
+MimeType=application/x-gba-rom;application/x-gameboy-rom;application/x-gameboy-color-rom;
+Keywords=GBA;Game Boy;emulator;mGBA;dual screen;Thor;
+Terminal=false

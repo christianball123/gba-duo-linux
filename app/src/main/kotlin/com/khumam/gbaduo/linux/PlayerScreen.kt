@@ -302,10 +302,12 @@ class PlayerScreen private constructor(
         emu.paused = true
         menuTitle = title
         menu = MenuState(build).also { it.onBack = ::closeMenu }
+        ui.invalidate()
     }
 
     private fun closeMenu() {
         menu = null
+        ui.invalidate()
         emu.paused = companionOverGame
         input.releaseAll()
     }
@@ -462,6 +464,23 @@ class PlayerScreen private constructor(
             }
         }
         val l = companionLayer
+        if (companionOverGame && l != null) {
+            val s = (minOf(w, h) / 411f).coerceIn(1f, 4f)
+            val cw = (h * 0.75f).toInt().coerceAtMost(w)
+            l.resize(cw, h, s)
+            val r = companionRect(w, h, l)
+            l.draw(r[0], r[1], r[2], r[3], w, h)
+        }
+        if (menu != null || perfText != null) {
+            ui.resize(w, h, App.density)
+            ui.draw(0f, 0f, w.toFloat(), h.toFloat(), w, h)
+        }
+        serviceBottom()
+    }
+
+    /** The bottom screen: its window's state, fingers, and the companion page every 30 ms at most when it changed. */
+    private fun serviceBottom() {
+        val l = companionLayer
         val link = bottom
         if (l != null && link != null && !link.gaveUp) {
             link.service()
@@ -476,17 +495,6 @@ class PlayerScreen private constructor(
                     if (l.renderInto(link.nextBuffer(pw, ph), force = resized)) link.present(pw, ph)
                 }
             }
-        }
-        if (companionOverGame && l != null) {
-            val s = (minOf(w, h) / 411f).coerceIn(1f, 4f)
-            val cw = (h * 0.75f).toInt().coerceAtMost(w)
-            l.resize(cw, h, s)
-            val r = companionRect(w, h, l)
-            l.draw(r[0], r[1], r[2], r[3], w, h)
-        }
-        if (menu != null || perfText != null) {
-            ui.resize(w, h, App.density)
-            ui.draw(0f, 0f, w.toFloat(), h.toFloat(), w, h)
         }
     }
 
