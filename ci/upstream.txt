@@ -1,0 +1,4 @@
+# The GBADuo release this port builds from (https://github.com/khumam/gba-duo).
+repo=https://github.com/khumam/gba-duo.git
+tag=v1.0.6
+commit=b01df93bd8c3cc7afd43d54ca3ea57ad068a3c40
