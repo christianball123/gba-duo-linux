@@ -1,6 +1,6 @@
 # GBADuo for Linux (aarch64)
 
-A Linux port of [GBADuo](https://github.com/khumam/gba-duo) (currently **v1.0.7**; new Android releases are built automatically, see *Updates*), a Game Boy Advance emulator built on mGBA with "companion"
+A Linux port of [GBADuo](https://github.com/khumam/gba-duo) (currently **v1.0.8**; new Android releases are built automatically, see *Updates*), a Game Boy Advance emulator built on mGBA with "companion"
 pages on a second screen (maps, checklists, live party and item views read from the running game). It is made for the **AYN Thor on
 ArmadaOS** and packaged as one AppImage: the game plays on the top screen, and its companion pack shows on the bottom screen with touch.
 
@@ -39,7 +39,7 @@ With `--launch`, leaving the game also closes the app, so Steam goes straight ba
 | Start | Settings | GBA Start |
 | **Select + Start** together (or Guide, Esc, F1) | — | In-game menu; press again to close it |
 
-- **In-game menu:** resume, bottom screen on/off, save and load state, fast-forward and rewind speed, the game's RetroAchievements,
+- **In-game menu:** resume, bottom screen on/off, companion focus (work the bottom screen with the controller), save and load state, fast-forward and rewind speed, the game's RetroAchievements,
   shader, tilt-shift, integer scaling, aspect ratio, colour correction, wide view and ambient light (when the game's pack has them),
   Settings (over the paused game), and quit game. The game is paused while the menu is open.
 - **Select + Start:** pressed together, neither press reaches the game. Pressed alone, Select and Start reach the game about
@@ -86,7 +86,7 @@ cheat database), IPS/UPS/BPS patches, and save import (`.sav`, `.srm`, `.sa1`, `
   khumam/gba-duo). If there is one, it builds the port with it and smoke-tests it. If that passes, it pins the version in
   `ci/upstream.txt` and publishes a release, which the app then offers. If the new version doesn't build (usually because upstream
   added Android-only code that the port has to replace), nothing is published, the last release stays, and the workflow opens an
-  issue in this repository with the build log.
+  issue in this repository with the build log, and tries again once a day. A download problem before the build opens no issue.
 
 ## Files
 

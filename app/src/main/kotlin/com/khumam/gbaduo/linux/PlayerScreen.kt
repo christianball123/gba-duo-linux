@@ -1,5 +1,6 @@
 package com.khumam.gbaduo.linux
 
+import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
@@ -19,8 +20,10 @@ import com.khumam.gbaduo.achievements.AchievementList
 import com.khumam.gbaduo.achievements.HardcoreMode
 import com.khumam.gbaduo.achievements.RetroAchievements
 import com.khumam.gbaduo.companion.*
+import com.khumam.gbaduo.controls.CompanionFocusKeys
 import com.khumam.gbaduo.controls.ControlPrefs
 import com.khumam.gbaduo.controls.HotkeyAction
+import com.khumam.gbaduo.controls.KeyNames
 import com.khumam.gbaduo.emu.*
 import com.khumam.gbaduo.library.*
 import com.khumam.gbaduo.player.AutoState
@@ -29,6 +32,8 @@ import com.khumam.gbaduo.storage.GameSettingsKeys
 import com.khumam.gbaduo.storage.GameStorage
 import com.khumam.gbaduo.storage.LegacyMigration
 import com.khumam.gbaduo.storage.SaveMirror
+import com.khumam.gbaduo.storage.SaveSyncBusy
+import com.khumam.gbaduo.storage.SessionWriteConsent
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -41,22 +46,22 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class PlayerScreen private constructor(
     private val romFileName: String,
+    private val libraryKey: String,
     romBytes: ByteArray,
     private val header: RomHeader,
     private val crc32: Long,
+    private val storage: GameStorage,
+    private val saveMirror: SaveMirror?,
     private val onExit: () -> Unit,
 ) : Screen {
     private val context = App.context
     private val hardcore = HardcoreMode.enabled(context)
-    private val storage = GameStorage.forGame(context.filesDir, header.platform, header.title, header.gameCode, crc32)
     private val gameTitle = GameTitle.display(romFileName, header.title)
     private val gameView = GameView(context)
     private val controls = ControlPrefs.load(context)
     private val input = InputMapper(controls)
-    private val audioOut = AudioOut()
     private val emu: EmuThread
     private val states: SaveStates
-    private var saveMirror: SaveMirror? = null
     private var savedShader: ShaderChoice
     private var stopHardcoreObserver: (() -> Unit)? = null
     private var resumedAt = 0L
@@ -74,10 +79,14 @@ class PlayerScreen private constructor(
     private var companion: CompanionController? = null
     private var companionLayer: ComposeLayer? = null
     private var bottom: BottomLink? = null
-    private var companionOverGame by mutableStateOf(false)
+    /** The controller works the companion instead of the game, which waits: on the bottom screen, or over the game without one. */
+    private var controllingCompanion by mutableStateOf(false)
+    private val companionOverGame: Boolean get() = controllingCompanion && !companionHasScreen
+    private val focusKeys = CompanionFocusKeys(controls)
     private var lastBottomFrame = 0L
     private var refreshWritePermission: (() -> Unit)? = null
     private var consentOpen = false
+    private var consent: SessionWriteConsent? = null
 
     private val achievements = object : RetroAchievements.GameListener {
         override fun onGameLoaded(title: String?, total: Int, unlocked: Int, imageUrl: String?, error: String?, hardcore: Boolean) {
@@ -108,15 +117,7 @@ class PlayerScreen private constructor(
     }
 
     init {
-        storage.ensureDirs()
-        LegacyMigration.migrate(context.filesDir, romFileName, crc32, storage)
-        GameMarksStore.recordPlayed(context, romFileName)
-        GameMarksStore.setLastTitle(context, gameTitle)
         savedShader = ShaderSettings.forGame(context, storage.settings)
-        saveMirror = SaveMirror.forGame(context, storage, romFileName)?.also { mirror ->
-            mirror.onUnavailable = { toast(context.getString(R.string.save_folder_unavailable), long = true) }
-            mirror.syncIn()
-        }
         RetroAchievements.init(context)
         RetroAchievements.addGameListener(achievements)
         gameView.setShader(savedShader)
@@ -128,7 +129,7 @@ class PlayerScreen private constructor(
         val ambientOn = storage.settings.getString(GameSettingsKeys.AMBIENT) == GameSettingsKeys.AMBIENT_ON
         gameView.setAmbient(ambientOn)
         val cheatAccess = HardcoreMode.cheatAccess(context)
-        emu = EmuThread(romBytes, storage.saveFile.absolutePath, gameView, audioOut, input, cheatAccess.generation)
+        emu = EmuThread(romBytes, storage.saveFile.absolutePath, gameView, AudioOut(), input, cheatAccess.generation)
         emu.hardcore = hardcore
         // No history to keep (and no cost) when no key can rewind.
         emu.rewindEnabled = controls.actions.containsKey(HotkeyAction.REWIND)
@@ -145,7 +146,7 @@ class PlayerScreen private constructor(
         emu.ambientOn = ambientOn
         saveMirror?.let { mirror ->
             emu.onSaveDataChanged = mirror::requestOut
-            emu.onStopped = { mirror.finish() }
+            emu.onStopped = { if (emu.loaded) mirror.finish() }
         }
         states = SaveStates(storage)
         emu.start()
@@ -157,10 +158,15 @@ class PlayerScreen private constructor(
             override fun run() {
                 if (closed) return
                 if (!emu.isAlive && !emu.loaded) {
-                    toast(context.getString(R.string.load_failed, romFileName), long = true)
+                    toast(if (emu.saveOpenFailed) context.getString(R.string.game_save_unavailable) else context.getString(R.string.load_failed, romFileName), long = true)
                     quit(); return
                 }
-                if (emu.loaded) { setUp = true; setUpCompanion() } else MainThread.post(this, 16)
+                if (emu.loaded) {
+                    setUp = true
+                    GameMarksStore.recordPlayed(context, libraryKey)
+                    GameMarksStore.setLastTitle(context, gameTitle)
+                    setUpCompanion()
+                } else MainThread.post(this, 16)
             }
         }, 16)
     }
@@ -171,7 +177,6 @@ class PlayerScreen private constructor(
         val mode = CompanionSettings.mode(context)
         if (mode == CompanionMode.OFF || System.getenv("GBADUO_COMPANION") == "off") return
         val controller = CompanionController(context, header.title, header.gameCode, crc32)
-        companion = controller
         val link = if (mode == CompanionMode.ACTIVE || mode == CompanionMode.BLANK_ART) newBottomLink() else null
         bottom = link
         bottomPossible = link != null
@@ -179,6 +184,7 @@ class PlayerScreen private constructor(
             if (mode == CompanionMode.BLANK_ART) BlankCompanion(gameTitle, header.gameCode) else controller.Content()
         }
         if (mode == CompanionMode.BLANK_ART) return
+        companion = controller
         val packsDir = File(context.filesDir, "packs")
         val manifest = storage.packId?.let { PackStore(packsDir).byId(it) } ?: return
         // Not handed to the emu thread at all, so neither of its scripts runs. The game's pack choice is kept.
@@ -187,18 +193,19 @@ class PlayerScreen private constructor(
         if (!controller.showPack(manifest, packDir)) return
         emu.activePackDir = packDir
         val fingerprint = if (manifest.canWriteMemory) PackFingerprint.of(packDir) else ""
-        emu.writeAccess = writeAccessFor(manifest, fingerprint)
-        emu.writePermission = writePermissionFor(manifest, fingerprint)
+        val consent = SessionWriteConsent(
+            read = { storage.writeConsent(manifest.id, fingerprint) },
+            persist = { storage.setWriteConsent(manifest.id, it, fingerprint) },
+        )
+        this.consent = consent
+        emu.onSafetyFailure = { toast(context.getString(R.string.pack_backup_failed), long = true) }
+        applyPermission(writePermissionFor(manifest))
         refreshWritePermission = {
-            val now = writePermissionFor(manifest, fingerprint)
-            if (now != emu.writePermission && !consentOpen) {
-                emu.writeAccess = writeAccessFor(manifest, fingerprint)
-                emu.writePermission = now
-                emu.requestSnapshot()
-            }
+            consent.retryDenial()
+            val now = writePermissionFor(manifest)
+            if (now != emu.writePermission && !consentOpen && !(emu.preparingWrite && now == WritePermission.ALLOWED)) applyPermission(now)
         }
-        emu.onWriteConsentNeeded = { runOnMain { askWriteConsent(manifest, fingerprint) } }
-        emu.activePack = manifest
+        emu.onWriteConsentNeeded = { runOnMain { askWriteConsent(manifest) } }
         val pending = AtomicReference<Map<String, Any?>?>(null)
         emu.onSnapshot = { snapshot ->
             if (pending.getAndSet(snapshot) == null) runOnMain { pending.getAndSet(null)?.let { companion?.update(it) } }
@@ -209,11 +216,12 @@ class PlayerScreen private constructor(
             when {
                 WideControl.handles(name) -> setWide(WideControl.next(emu.wideMode, args))
                 AmbientControl.handles(name) -> setAmbient(AmbientControl.next(emu.ambientOn, args))
-                WritePermissionControl.handles(name) -> reaskWriteConsent(manifest, fingerprint)
+                WritePermissionControl.handles(name) -> reaskWriteConsent(manifest)
                 else -> emu.callAction(name, args)
             }
         }
         emu.setUiState(controller.uiState)
+        emu.configurePack(manifest)
     }
 
     /** Without a second screen the companion is shown over the game (paused) on demand. */
@@ -237,49 +245,53 @@ class PlayerScreen private constructor(
         emu.requestSnapshot()
     }
 
-    private fun writeAccessFor(manifest: PackManifest, fingerprint: String): EmuThread.WriteAccess = when {
-        hardcore || !manifest.canWriteMemory || !CompanionSettings.allowWrites(context) -> EmuThread.WriteAccess.NONE
-        else -> when (storage.writeConsent(manifest.id, fingerprint)) {
-            true -> EmuThread.WriteAccess.ALLOWED
-            false -> EmuThread.WriteAccess.NONE
-            null -> EmuThread.WriteAccess.ASK
+    /** A remembered or new Yes reaches the emulator as ASK: it turns into ALLOWED there once the state to go back to is on disk. */
+    private fun applyPermission(permission: WritePermission) {
+        val allowed = permission == WritePermission.ALLOWED
+        val access = when (permission) {
+            WritePermission.ALLOWED -> EmuThread.WriteAccess.ALLOWED
+            WritePermission.ASK -> EmuThread.WriteAccess.ASK
+            else -> EmuThread.WriteAccess.NONE
         }
+        emu.writePermission = if (allowed) WritePermission.ASK else permission
+        emu.answerWriteConsent(access, if (allowed) storage::safetyTarget else null)
     }
 
-    private fun writePermissionFor(manifest: PackManifest, fingerprint: String): WritePermission = when {
+    private fun writePermissionFor(manifest: PackManifest): WritePermission = when {
         !manifest.canWriteMemory -> WritePermission.NONE
         hardcore || !CompanionSettings.allowWrites(context) -> WritePermission.OFF
-        else -> when (storage.writeConsent(manifest.id, fingerprint)) {
+        else -> when (consent?.current()) {
             true -> WritePermission.ALLOWED
             false -> WritePermission.DENIED
             null -> WritePermission.ASK
         }
     }
 
-    private fun reaskWriteConsent(manifest: PackManifest, fingerprint: String) = runOnMain {
-        when (writePermissionFor(manifest, fingerprint)) {
+    private fun reaskWriteConsent(manifest: PackManifest) = runOnMain {
+        when (writePermissionFor(manifest)) {
             WritePermission.NONE -> Unit
             WritePermission.OFF -> toast(context.getString(if (hardcore) R.string.pack_permission_hardcore else R.string.pack_permission_off), long = true)
-            else -> askWriteConsent(manifest, fingerprint, reask = true)
+            else -> askWriteConsent(manifest)
         }
     }
 
-    private fun askWriteConsent(manifest: PackManifest, fingerprint: String, reask: Boolean = false) {
+    private fun askWriteConsent(manifest: PackManifest) {
+        val consent = consent ?: return
         if (closed || consentOpen) return
         consentOpen = true
-        val wasPaused = emu.paused
-        emu.paused = true
+        emu.awaitingConsent = true
         input.releaseAll()
         fun answer(allowed: Boolean) {
             consentOpen = false
-            storage.setWriteConsent(manifest.id, allowed, fingerprint)
-            emu.writePermission = if (allowed) WritePermission.ALLOWED else WritePermission.DENIED
-            emu.requestSnapshot()
-            emu.answerWriteConsent(
-                if (allowed) EmuThread.WriteAccess.ALLOWED else EmuThread.WriteAccess.NONE,
-                safetyState = storage.beforePackWriteState.takeIf { allowed && !(reask && it.exists()) }?.absolutePath,
-            )
-            emu.paused = wasPaused
+            if (allowed && !hardcore && CompanionSettings.allowWrites(context)) {
+                emu.writePermission = WritePermission.ASK
+                emu.answerWriteConsent(EmuThread.WriteAccess.ALLOWED, storage::safetyTarget, consent.prepareGrant())
+            } else {
+                emu.answerWriteConsent(EmuThread.WriteAccess.NONE)
+                emu.writePermission = WritePermission.DENIED
+                if (!consent.deny()) toast(context.getString(R.string.pack_consent_failed), long = true)
+            }
+            emu.awaitingConsent = false
         }
         App.overlay.message(
             context.getString(R.string.pack_write_title),
@@ -308,22 +320,40 @@ class PlayerScreen private constructor(
         }
     }
 
-    private fun toggleCompanion() {
-        if (companion == null || companionHasScreen) return
-        if (companionOverGame) hideCompanion() else showCompanion()
-    }
+    private fun toggleCompanion() { if (controllingCompanion) hideCompanion() else showCompanion() }
 
+    /** Hands the controller to the companion, wherever it is; the game waits meanwhile. */
     private fun showCompanion() {
+        if (controllingCompanion) return
+        val c = companion ?: run { emu.paused = menu != null; return }
+        controllingCompanion = true
+        focusKeys.reset()
         input.releaseAll()
         emu.paused = true
-        companionOverGame = true
+        val displaced = focusKeys.displaced
+        c.pad.enter(displaced)
+        companionLayer?.invalidate()
         emu.requestSnapshot()
+        toast(if (displaced == null) context.getString(R.string.focus_companion) else context.getString(R.string.focus_companion_remap, KeyNames.name(displaced)))
     }
 
     private fun hideCompanion() {
-        companionOverGame = false
+        if (!controllingCompanion) return
+        controllingCompanion = false
+        focusKeys.reset()
+        companion?.pad?.leave()
+        companionLayer?.invalidate()
         input.releaseAll()
         emu.paused = menu != null
+        toast(context.getString(R.string.focus_game))
+    }
+
+    /** A key while the companion has the controller: the shortcut that got here goes back, B or Back too when the pack has no use for it. */
+    private fun companionKey(key: Input.Key) {
+        val code = focusKeys.route(key.code, key.down, key.repeat, ::hideCompanion) ?: return
+        val used = companion?.pad?.key(code) == true
+        if (!used && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_B || code == KeyEvent.KEYCODE_ESCAPE)) hideCompanion()
+        companionLayer?.invalidate()
     }
 
     // ---- the quick menu and hotkeys ----
@@ -344,7 +374,7 @@ class PlayerScreen private constructor(
     private fun closeMenu() {
         menu = null
         ui.invalidate()
-        emu.paused = companionOverGame
+        emu.paused = controllingCompanion
         input.releaseAll()
     }
 
@@ -354,7 +384,12 @@ class PlayerScreen private constructor(
             // The bottom screen: shown or hidden for this game (unless there is no second screen at all).
             if (bottomPossible && bottom?.gaveUp != true) add(toggle("Bottom screen", { bottom != null },
                 hint = { if (bottom != null) BottomLink.describe() else "Hidden: the companion can be shown over the game instead" }) { setBottomShown(it) })
-            if (companion != null && !companionHasScreen) add(action(context.getString(R.string.companion_show)) { menu = null; showCompanion() })
+            if (companion != null) add(action(context.getString(if (companionHasScreen) R.string.focus_companion else R.string.companion_show),
+                hint = { if (companionHasScreen) "Use the controller on the bottom screen; the game waits. B goes back" else null }) { menu = null; showCompanion() })
+            // Checked when the menu opens: a later copy may have worked.
+            saveMirror?.takeIf { it.failed }?.let { mirror ->
+                add(action(context.getString(R.string.sync_retry)) { mirror.retryOut(); toast(context.getString(R.string.sync_retrying)); closeMenu() })
+            }
             if (!hardcore) {
                 add(action(context.getString(R.string.save_state)) { slotMenu(save = true) })
                 add(action(context.getString(R.string.load_state)) { slotMenu(save = false) })
@@ -411,7 +446,15 @@ class PlayerScreen private constructor(
                     add(action(label, enabled = { save || states.slotExists(slot) }) { state(states.slotPath(slot), save, slot) })
                 }
                 states.auto?.let { f -> add(action(context.getString(R.string.state_auto, df.format(Date(f.lastModified())))) { state(f.absolutePath, save, 0) }) }
-                if (!save) states.beforePackWrite?.let { f -> add(action(context.getString(R.string.state_before_pack, df.format(Date(f.lastModified())))) { state(f.absolutePath, false, 0) }) }
+                if (!save) {
+                    states.beforePackWrite?.let { f -> add(action(context.getString(R.string.state_before_pack, df.format(Date(f.lastModified())))) { state(f.absolutePath, false, 0) }) }
+                    fun recovery(label: String, f: File?) {
+                        if (f != null) add(action(label + " — " + df.format(Date(f.lastModified()))) { state(f.absolutePath, false, 0) })
+                    }
+                    recovery(context.getString(R.string.state_pack_session), states.sessionPack)
+                    for (slot in 1..9) recovery(context.getString(R.string.state_previous_slot, slot), states.backup(slot))
+                    recovery(context.getString(R.string.state_previous_auto), states.autoBackup)
+                }
             }
         }
         menu?.onBack = ::openQuickMenu
@@ -421,7 +464,7 @@ class PlayerScreen private constructor(
         if (slot > 0) storage.currentSlot = slot
         emu.requestState(path, save) { ok ->
             val text = when {
-                slot == 0 -> if (ok) (if (save) "State saved" else "State loaded") else "That didn't work"
+                slot == 0 -> context.getString(if (save) (if (ok) R.string.state_save_ok else R.string.state_save_error) else (if (ok) R.string.state_load_ok else R.string.state_load_error))
                 save -> context.getString(if (ok) R.string.hotkey_saved else R.string.hotkey_save_failed, slot)
                 else -> context.getString(if (ok) R.string.hotkey_loaded else R.string.hotkey_load_failed, slot)
             }
@@ -439,7 +482,7 @@ class PlayerScreen private constructor(
                 emu.paused = true
                 App.overlay.message(context.getString(R.string.hotkey_exit_title), context.getString(R.string.hotkey_exit_message),
                     context.getString(R.string.quit) to { quit() },
-                    context.getString(R.string.hotkey_keep_playing) to { emu.paused = menu != null || companionOverGame })
+                    context.getString(R.string.hotkey_keep_playing) to { emu.paused = menu != null || controllingCompanion })
             }
             HotkeyAction.FAST_FORWARD, HotkeyAction.REWIND -> Unit   // held, read by the InputMapper
             HotkeyAction.QUICK_SAVE, HotkeyAction.QUICK_LOAD, HotkeyAction.NEXT_SLOT, HotkeyAction.PREV_SLOT -> {
@@ -469,13 +512,8 @@ class PlayerScreen private constructor(
             if (key.code == KeyEvent.KEYCODE_BACK && key.down && key.repeat == 0) { closeMenu(); return true }
             return m.onKey(key).also { ui.invalidate() }
         }
+        if (controllingCompanion) { companionKey(key); return true }
         if (key.repeat > 0) return true
-        if (companionOverGame) {
-            if (key.code == KeyEvent.KEYCODE_BACK || key.code == KeyEvent.KEYCODE_BUTTON_B) { if (key.down) hideCompanion(); return true }
-            val r = input.onKey(key.code, key.down)
-            if (r is KeyResult.Action && r.action == HotkeyAction.COMPANION) hideCompanion()
-            return true
-        }
         if (key.code == KeyEvent.KEYCODE_BACK) { if (key.down) openQuickMenu(); return true }
         return when (val result = input.onKey(key.code, key.down, key.repeat)) {
             KeyResult.Ignored -> false
@@ -575,14 +613,12 @@ class PlayerScreen private constructor(
 
     override fun onResume() {
         resumedAt = SystemClock.elapsedRealtime()
-        emu.paused = menu != null || companionOverGame
         emu.away = false
         refreshWritePermission?.invoke()
     }
 
     override fun onPause() {
         if (resumedAt != 0L) { GameMarksStore.addPlaytime(context, SystemClock.elapsedRealtime() - resumedAt); resumedAt = 0 }
-        emu.paused = true
         emu.away = true   // stops at once, without waiting for the hardcore pause gate
         emu.requestAutoSave()
         saveMirror?.requestOut()
@@ -598,8 +634,8 @@ class PlayerScreen private constructor(
         stopHardcoreObserver?.invoke()
         RetroAchievements.removeGameListener(achievements)
         emu.shutdown()
-        emu.join(3000)
-        audioOut.release()
+        emu.join(10_000)   // it closes the core and the speaker itself, and queues the last copy to the save folder
+        if (saveMirror != null) closing += storage
         gameView.onDetachedFromWindow()
         gameView.surfaceDestroyed()
         bottom?.close()
@@ -616,7 +652,33 @@ class PlayerScreen private constructor(
             if (rom == null) { toast(App.context.getString(R.string.load_failed, file.name), long = true); return null }
             val bytes = rom.bytes
             val header = RomHeader.parse(rom.fileName, bytes.copyOf(minOf(bytes.size, RomHeader.SIZE)))
-            return PlayerScreen(file.name, bytes, header, RomIndex.crc32Of(bytes), onExit)
+            val crc32 = RomIndex.crc32Of(bytes)
+            val context = App.context
+            val storage = GameStorage.forGame(context.filesDir, header.platform, header.title, header.gameCode, crc32)
+            val mirror = try {
+                SaveMirror.awaitIdle(storage)   // the same game, closed a moment ago, may still be copying its saves out
+                LegacyMigration.migrate(context.filesDir, file.name, crc32, storage)
+                storage.ensureDirs()
+                SaveMirror.forGame(context, storage, file.name)?.also {
+                    it.onUnavailable = { toast(context.getString(R.string.save_folder_unavailable), long = true) }
+                    it.onPartialFailure = { count -> toast(context.getString(R.string.sync_partial, count), long = true) }
+                    it.onRecovered = { toast(context.getString(R.string.sync_recovered), long = true) }
+                    it.syncIn()
+                }
+            } catch (e: SaveSyncBusy) {
+                Log.w("Player", "save folder busy", e)
+                toast(context.getString(R.string.save_sync_busy), long = true)
+                return null
+            }
+            return PlayerScreen(file.name, RomEntry.documentKey(Uri.fromFile(file)), bytes, header, crc32, storage, mirror, onExit)
+        }
+
+        /** Games closed since the app started whose saves are mirrored to a folder. */
+        private val closing = LinkedHashSet<GameStorage>()
+
+        /** Before the process ends: the last copies to the save folder run in the background and would be cut off. */
+        fun awaitSaves() {
+            for (s in closing) runCatching { SaveMirror.awaitIdle(s) }.onFailure { Log.w("Player", "leaving before the save folder was up to date", it) }
         }
     }
 }

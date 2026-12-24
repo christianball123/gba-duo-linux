@@ -99,18 +99,20 @@ class LibraryScreen : Screen {
             scanning = false
             all = entries
             GameMarksStore.setGameCount(context, entries.size)
-            marks = GameMarksStore.load(context)
+            marks = GameMarksStore.loadForShelf(context, entries)
             packCodes = codes
             filterPackCodes = codes.map { it.uppercase() }.toSet() + packUpdates.catalogGameCodes()
             filter = ShelfFilter.valid(filter, entries, filterPackCodes, marks)
-            showFiltered(keep = shown.getOrNull(selected)?.fileName ?: prefs.getString(KEY_LAST, null))
+            showFiltered(keep = shown.getOrNull(selected)?.libraryKey ?: prefs.getString(KEY_LAST, null))
             loadCovers(entries)
         }
     }
 
     private fun showFiltered(keep: String?) {
         shown = ShelfFilter.apply(all, filter, filterPackCodes, marks)
-        selected = shown.indexOfFirst { it.fileName == keep }.takeIf { it >= 0 } ?: selected.coerceIn(0, (shown.size - 1).coerceAtLeast(0))
+        selected = shown.indexOfFirst { it.libraryKey == keep }.takeIf { it >= 0 }
+            ?: shown.indexOfFirst { it.fileName == keep }.takeIf { it >= 0 }   // remembered by a version before 1.0.8
+            ?: selected.coerceIn(0, (shown.size - 1).coerceAtLeast(0))
     }
 
     /** Reads each game's checksum (cached after the first time) and its cover from the artwork cache, in the background. */
@@ -118,14 +120,14 @@ class LibraryScreen : Screen {
         val store = Artwork.store(context)
         val gen = store.generation()
         if (gen != artGeneration) { covers.clear(); artGeneration = gen }
-        val todo = entries.filter { it.fileName !in covers }
+        val todo = entries.filter { it.libraryKey !in covers }
         if (todo.isEmpty()) return
         Background.io({
             for (e in todo) {
-                val crc = crcs[e.fileName] ?: (library.cachedCrc32(e) ?: library.crc32(e))?.also { crcs[e.fileName] = it } ?: continue
+                val crc = crcs[e.libraryKey] ?: (library.cachedCrc32(e) ?: library.crc32(e))?.also { crcs[e.libraryKey] = it } ?: continue
                 val file = store.file(e.platform.id, crc) ?: continue
                 val image = runCatching { org.jetbrains.skia.Image.makeFromEncoded(file.readBytes()).toComposeImageBitmap() }.getOrNull() ?: continue
-                runOnMain { covers[e.fileName] = image; App.requestDraw() }
+                runOnMain { covers[e.libraryKey] = image; App.requestDraw() }
             }
         })
     }
@@ -149,23 +151,23 @@ class LibraryScreen : Screen {
     private fun move(d: Int) {
         if (shown.isEmpty()) return
         selected = (selected + d).coerceIn(0, shown.size - 1)
-        selectedEntry()?.let { prefs.edit().putString(KEY_LAST, it.fileName).apply() }
+        selectedEntry()?.let { prefs.edit().putString(KEY_LAST, it.libraryKey).apply() }
     }
 
     private fun cycleFilter(d: Int) {
         filter = ShelfFilter.cycle(filter, all, filterPackCodes, d, marks)
         prefs.edit().putString(KEY_FILTER, filter.id).apply()
-        showFiltered(selectedEntry()?.fileName)
+        showFiltered(selectedEntry()?.libraryKey)
     }
 
     private fun toggleFavorite() {
         val e = selectedEntry() ?: return
-        val on = !marks.isFavorite(e.fileName)
-        marks = GameMarksStore.setFavorite(context, e.fileName, on)
+        val on = !marks.isFavorite(e.libraryKey)
+        marks = GameMarksStore.setFavorite(context, e.libraryKey, on)
         toast(if (on) "★ Favorite" else "Not a favorite")
         if (filter == LibraryFilter.Favorites) {
             filter = ShelfFilter.valid(filter, all, filterPackCodes, marks)
-            showFiltered(e.fileName)
+            showFiltered(e.libraryKey)
         }
     }
 
@@ -282,7 +284,7 @@ class LibraryScreen : Screen {
                 if (fully.none { it.index == selected }) grid.animateScrollToItem((selected / cols) * cols)
             }
             LazyVerticalGrid(GridCells.Fixed(cols), state = grid, horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                itemsIndexed(shown, key = { _, e -> e.fileName }) { i, e ->
+                itemsIndexed(shown, key = { _, e -> e.libraryKey }) { i, e ->
                     Card(e, i == selected) { if (selected == i) play() else selected = i }
                 }
             }
@@ -297,7 +299,7 @@ class LibraryScreen : Screen {
                 Modifier.fillMaxWidth().aspectRatio(0.75f).clip(shape).background(platformColor(e.platform))
                     .then(if (isSelected) Modifier.border(3.dp, Theme.gold, shape) else Modifier.border(1.dp, Theme.card, shape)),
             ) {
-                val cover = covers[e.fileName]
+                val cover = covers[e.libraryKey]
                 if (cover != null) {
                     Image(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 } else {
@@ -312,7 +314,7 @@ class LibraryScreen : Screen {
                 }
                 Row(Modifier.align(Alignment.TopEnd).padding(5.dp)) {
                     if (e.gameCode.isNotEmpty() && e.gameCode in packCodes) Badge("PACK", Theme.accent)
-                    if (marks.isFavorite(e.fileName)) { Spacer(Modifier.width(4.dp)); Badge("★", Theme.gold) }
+                    if (marks.isFavorite(e.libraryKey)) { Spacer(Modifier.width(4.dp)); Badge("★", Theme.gold) }
                 }
             }
             Spacer(Modifier.height(5.dp))

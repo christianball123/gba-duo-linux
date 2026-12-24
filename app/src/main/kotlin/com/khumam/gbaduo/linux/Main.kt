@@ -42,5 +42,6 @@ fun main(argv: Array<String>) {
             PlayerScreen.open(rom) { App.quit() } ?: LibraryScreen()
         } else LibraryScreen()
     }
+    PlayerScreen.awaitSaves()
     exitProcess(0)
 }

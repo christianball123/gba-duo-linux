@@ -21,7 +21,15 @@ data class RomEntry(
     fun saveFileName(): String = LegacyMigration.legacySaveName(fileName)
     val file: File? get() = uri?.file
 
+    /** What favorites and recents go by: the file itself, however it was reached (the library, a Steam shortcut, a symlink). */
+    val libraryKey: String = uri?.let(::documentKey) ?: fileName
+
     companion object {
+        fun documentKey(uri: Uri): String {
+            val file = uri.file ?: return uri.toString()
+            return Uri.fromFile(runCatching { file.canonicalFile }.getOrDefault(file)).toString()
+        }
+
         fun fromHeader(fileName: String, header: ByteArray, uri: Uri? = null): RomEntry {
             val parsed = RomHeader.parse(fileName, header)
             return RomEntry(uri, fileName, parsed.title, parsed.gameCode, parsed.platform)
