@@ -73,7 +73,7 @@ jobs:
       UP_COMMIT: ${{ needs.check.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
-      # The JDK's download server answers with an error page now and then: one more try after a pause.
+      # Temurin's download server is offline now and then: Amazon's build of the same JDK, from other servers, stands in.
       - id: jdk
         continue-on-error: true
         uses: actions/setup-java@v5
@@ -81,11 +81,9 @@ jobs:
           distribution: temurin
           java-version: '21'
       - if: steps.jdk.outcome == 'failure'
-        run: sleep 60
-      - if: steps.jdk.outcome == 'failure'
         uses: actions/setup-java@v5
         with:
-          distribution: temurin
+          distribution: corretto
           java-version: '21'
       - uses: actions/cache@v4
         with:
