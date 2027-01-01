@@ -31,3 +31,10 @@ target_include_directories(gbaduo BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/sh
 target_compile_options(gbaduo PRIVATE -O2 -fvisibility=default)
 # The library is loaded by the JVM next to LWJGL's SDL3: keep its own copies of mGBA/Lua/glslang symbols private.
 target_link_options(gbaduo PRIVATE -Wl,--exclude-libs,ALL -Wl,-z,defs)
+
+# GBA DS's second screens (native/gbads/): the bridge stands in front of core.c's entry points; libgbads.so itself is built by
+# scripts/build_gbads.sh and opened at run time.
+target_sources(gbaduo PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/gbads/bridge.c")
+target_include_directories(gbaduo PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/gbads")
+set_source_files_properties("${SRC}/core.c" PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/gbads/rename.h")
+target_link_libraries(gbaduo dl)

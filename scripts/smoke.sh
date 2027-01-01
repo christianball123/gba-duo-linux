@@ -31,4 +31,25 @@ print(f"game: {len(colours)} colours; quick menu shown")
 EOF
 grep -q "bottom screen window started" "$W/app.log" || { echo "FAIL: the bottom-screen helper did not start"; exit 1; }
 if ls /dev/shm 2>/dev/null | grep -q '^gbaduo-bottom'; then echo "FAIL: shared memory left behind"; exit 1; fi
+# GBA DS for a game without a pack: its own Game Boy Color test ROM, whose map (a blue and white chessboard, opened in a hidden copy
+# of the game) must be on the bottom screen.
+GBADS=$(cd "$(dirname "$0")/.." && pwd)/work/gba-ds
+mkdir -p "$W/gbads"; python3 "$GBADS/tools/make_gb_test_rom.py" "$W/gbads" >/dev/null
+export GBADUO_SCRIPT="8:shot=$W/shots/gbads-game.png 14:quit" GBADUO_BOTTOM_LOG=$W/bottom2.log
+timeout 120 "$APP" --appimage-extract-and-run --windowed --size 640x480 "$W/gbads/gbads-test-map.gbc" > "$W/app2.log" 2>&1 & pid=$!
+for _ in $(seq 120); do [ -f "$W/shots/gbads-game.png" ] && break; sleep 0.5; done
+python3 - "$W/shots" <<'EOF'
+import os, sys
+from PIL import ImageGrab
+im = ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("RGB")
+im.save(f"{sys.argv[1]}/gbads-screen.png")
+blue = sum(n for n, c in im.getcolors(1 << 24) if c == (0, 0, 255)) / (im.width * im.height)
+print(f"GBA DS: the map covers {blue * 2:.0%} of the display")
+open(f"{sys.argv[1]}/gbads-blue.txt", "w").write(str(blue))
+EOF
+rc=0; wait $pid || rc=$?
+cat "$W/app2.log"
+[ "$rc" = 0 ] || { echo "FAIL: app exited with $rc in the GBA DS test"; exit 1; }
+grep -q "GBA DS runs the game" "$W/app2.log" || { echo "FAIL: GBA DS did not run the game"; exit 1; }
+awk '{exit !($1 > 0.03)}' "$W/shots/gbads-blue.txt" || { echo "FAIL: GBA DS's map is not on the bottom screen"; exit 1; }
 echo "smoke test passed"

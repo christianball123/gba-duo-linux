@@ -84,6 +84,9 @@ class PlayerScreen private constructor(
     private val companionOverGame: Boolean get() = controllingCompanion && !companionHasScreen
     private val focusKeys = CompanionFocusKeys(controls)
     private var lastBottomFrame = 0L
+    /** GBA DS runs the game and draws the bottom screen: the game has no pack, and GBA DS knows it. */
+    private var gbaDs = false
+    private var gbaDsSeen = -1L
     private var refreshWritePermission: (() -> Unit)? = null
     private var consentOpen = false
     private var consent: SessionWriteConsent? = null
@@ -129,6 +132,7 @@ class PlayerScreen private constructor(
         val ambientOn = storage.settings.getString(GameSettingsKeys.AMBIENT) == GameSettingsKeys.AMBIENT_ON
         gameView.setAmbient(ambientOn)
         val cheatAccess = HardcoreMode.cheatAccess(context)
+        gbaDs = wantsGbaDs() && GbaDs.arm(romBytes, header.platform.id, crc32)
         emu = EmuThread(romBytes, storage.saveFile.absolutePath, gameView, AudioOut(), input, cheatAccess.generation)
         emu.hardcore = hardcore
         // No history to keep (and no cost) when no key can rewind.
@@ -176,6 +180,12 @@ class PlayerScreen private constructor(
     private fun setUpCompanion() {
         val mode = CompanionSettings.mode(context)
         if (mode == CompanionMode.OFF || System.getenv("GBADUO_COMPANION") == "off") return
+        if (gbaDs && GbaDs.playing()) {
+            bottom = newBottomLink()
+            bottomPossible = true
+            return
+        }
+        gbaDs = false
         val controller = CompanionController(context, header.title, header.gameCode, crc32)
         val link = if (mode == CompanionMode.ACTIVE || mode == CompanionMode.BLANK_ART) newBottomLink() else null
         bottom = link
@@ -223,6 +233,12 @@ class PlayerScreen private constructor(
         emu.setUiState(controller.uiState)
         emu.configurePack(manifest)
     }
+
+    /** Not in hardcore mode: RetroAchievements has not approved GBA DS for it. */
+    private fun wantsGbaDs(): Boolean =
+        GbaDs.on && GbaDs.onFor(storage.settings) && !hardcore && System.getenv("GBADUO_COMPANION") != "off" &&
+            CompanionSettings.mode(context) == CompanionMode.ACTIVE &&
+            storage.packId?.let { PackStore(File(context.filesDir, "packs")).byId(it) } == null
 
     /** Without a second screen the companion is shown over the game (paused) on demand. */
     private val companionHasScreen: Boolean get() = bottom?.let { !it.gaveUp } == true
@@ -313,6 +329,7 @@ class PlayerScreen private constructor(
         if (on) {
             bottom = newBottomLink()
             lastBottomFrame = 0
+            gbaDsSeen = -1
             companionLayer?.invalidate()
         } else {
             bottom?.close()
@@ -383,7 +400,7 @@ class PlayerScreen private constructor(
             add(action(context.getString(R.string.resume)) { closeMenu() })
             // The bottom screen: shown or hidden for this game (unless there is no second screen at all).
             if (bottomPossible && bottom?.gaveUp != true) add(toggle("Bottom screen", { bottom != null },
-                hint = { if (bottom != null) BottomLink.describe() else "Hidden: the companion can be shown over the game instead" }) { setBottomShown(it) })
+                hint = { if (bottom != null) BottomLink.describe() else if (gbaDs) "Hidden: the game shows its whole picture on its own screen" else "Hidden: the companion can be shown over the game instead" }) { setBottomShown(it) })
             if (companion != null) add(action(context.getString(if (companionHasScreen) R.string.focus_companion else R.string.companion_show),
                 hint = { if (companionHasScreen) "Use the controller on the bottom screen; the game waits. B goes back" else null }) { menu = null; showCompanion() })
             // Checked when the menu opens: a later copy may have worked.
@@ -574,6 +591,7 @@ class PlayerScreen private constructor(
     private fun serviceBottom() {
         val l = companionLayer
         val link = bottom
+        if (gbaDs) { serviceGbaDs(link); return }
         if (l != null && link != null && !link.gaveUp) {
             link.service()
             val now = System.nanoTime()
@@ -588,6 +606,23 @@ class PlayerScreen private constructor(
                 }
             }
         }
+    }
+
+    /** GBA DS's second screen, whenever its picture changed. */
+    private fun serviceGbaDs(link: BottomLink?) {
+        if (!setUp) return
+        GbaDs.setSecond(link != null && !link.gaveUp)
+        if (link == null || link.gaveUp) return
+        link.service()
+        if (!link.ready || link.panelW <= 0) return
+        val now = System.nanoTime()
+        if (now - lastBottomFrame < 15_000_000L) return
+        val pw = link.panelW.coerceAtMost(BottomLink.MAX_W); val ph = link.panelH.coerceAtMost(BottomLink.MAX_H)
+        val picture = GbaDs.second(link.nextBuffer(pw, ph), pw, ph, gbaDsSeen)
+        if (picture == gbaDsSeen) return
+        gbaDsSeen = picture
+        lastBottomFrame = now
+        link.present(pw, ph)
     }
 
     @Composable
@@ -635,6 +670,7 @@ class PlayerScreen private constructor(
         RetroAchievements.removeGameListener(achievements)
         emu.shutdown()
         emu.join(10_000)   // it closes the core and the speaker itself, and queues the last copy to the save folder
+        if (gbaDs && !emu.isAlive) GbaDs.disarm()
         if (saveMirror != null) closing += storage
         gameView.onDetachedFromWindow()
         gameView.surfaceDestroyed()

@@ -60,6 +60,21 @@ Get packs with **Y** in the library: install from the online catalog, or import 
 The bottom page is drawn by the app into shared memory. A small helper, `gbaduo-bottom`, puts it on the panel and sends touches back.
 The helper (`bottom/`) comes from Peanuts Native for Linux and speaks the same protocol. Its log is at `/tmp/gbaduo-bottom-<uid>.log`.
 
+### Games without a pack: GBA DS
+
+For a game without a companion pack, the bottom screen comes from [GBA DS](https://github.com/kyannon/gba-ds) by kyannon when GBA DS
+knows the game (its [list](https://github.com/kyannon/gba-ds/blob/main/wiki/Compatible-games.md) has about 200). It is the game's own map
+or status page, kept up to date, or the score and lives moved off the game's picture. An installed pack for the game always comes first.
+
+- **How it works:** GBA DS's engine runs the game in place of GBADuo's own, because it needs hidden copies of the game to open the map
+  in. Battery saves, save states, rewind, fast-forward, cheats, shaders and softcore achievements stay GBADuo's, and states made with one
+  engine load in the other.
+- **Turning it off:** Settings → Companion → GBA DS second screens, or **X** on a game for that game alone. Hiding the bottom screen
+  in the in-game menu puts a moved HUD back in the game's picture.
+- **Not covered:** these screens do not react to touch. Games that GBA DS stretches over both screens (pinball tables, DK: King of
+  Swing) are not shown that way here and run as before. Hardcore mode always uses GBADuo's own engine, as RetroAchievements has not
+  approved GBA DS for it.
+
 ## Settings
 
 - **Games:** ROM folders; scraping (artwork folder, SteamGridDB key, scrape all).
@@ -67,13 +82,13 @@ The helper (`bottom/`) comes from Peanuts Native for Linux and speaks the same p
 - **Controls:** button mapping, hotkeys, swap A/B.
 - **Picture:** shader (built-in ones, plus the libretro slang shader library downloaded on demand), colour correction, aspect ratio,
   tilt-shift, integer scaling.
-- **Companion:** companion mode, whether packs may write to game memory, bottom-screen status.
+- **Companion:** companion mode, GBA DS second screens, whether packs may write to game memory, bottom-screen status.
 - **RetroAchievements:** sign in, hardcore mode. Hardcore mode also turns off packs that write to the game.
 - **Language:** System, English or Español, for upstream's screens and for companion pack texts. A few labels that exist only in the
   Linux port are still in English.
 - **Updates:** check now, and whether to check when GBADuo starts.
 
-Per game, through **X** in the library: companion pack, shader and colour, cover, achievements (as last played), cheats (from the libretro
+Per game, through **X** in the library: companion pack, GBA DS second screen, shader and colour, cover, achievements (as last played), cheats (from the libretro
 cheat database), IPS/UPS/BPS patches, and save import (`.sav`, `.srm`, `.sa1`, `.dsv`).
 
 ## Updates
@@ -103,6 +118,8 @@ cheat database), IPS/UPS/BPS patches, and save import (`.sav`, `.srm`, `.sa1`, `
 
 - **Engine:** the emulator is upstream's own native library (mGBA 0.10.5, Lua, rcheevos, the slang shader chain), built for Linux from
   the pinned release in `ci/upstream.txt`.
+- **GBA DS:** its libretro core, built from the commit in `ci/gbads.txt` with a few functions added (`native/gbads/core_extra.inc`), is a
+  library of its own, `libgbads.so`. `native/gbads/bridge.c` is its frontend and stands in front of the engine's JNI functions.
 - **App code:** upstream's Kotlin (library, packs, companion runtime, cheats, achievements, scraping, saves) is compiled unchanged for the
   desktop JVM. Small stand-ins replace the Android APIs it uses.
 - **Screens:** the Android screens are rewritten for a gamepad (`app/src/main/kotlin/com/khumam/gbaduo/linux`), using SDL3 and OpenGL ES
@@ -119,10 +136,10 @@ The `release` workflow builds and smoke-tests it on GitHub's arm64 runner for ev
 
 ## Known limits
 
-- Touch on the bottom screen and the `armada-run-bottom` path have only been tested by reading the code, not on a Thor. If the bottom
-  screen stays black, look at Settings → Companion → Bottom screen and the helper log.
+- GBA DS second screens have been tested with test ROMs on a PC, not yet with commercial games or on a Thor.
+- If the bottom screen stays black, look at Settings → Companion → Bottom screen and the helper log.
 - Android's system file picker and share sheet have no equivalent here; the built-in file browser takes their place.
 - mGBA 0.10.5 fails two edge cases in jsmolka's arm and thumb test ROMs (tests 235 and 230). These come from upstream mGBA, not
   from the port, and games are not affected.
 
-GBADuo is by khumam and licensed under the GPL-3.0, as is this port; mGBA is MPL-2.0.
+GBADuo is by khumam and GBA DS by kyannon, both licensed under the GPL-3.0, as is this port; mGBA is MPL-2.0.

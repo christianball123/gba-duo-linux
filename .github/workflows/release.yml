@@ -145,6 +145,7 @@ jobs:
           up=$(sed -n 's/^tag=//p' ci/upstream.txt); upc=$(sed -n 's/^commit=//p' ci/upstream.txt)
           cat > out/notes.md <<EOF
           GBADuo $up (khumam/gba-duo ${upc:0:12}) for Linux on arm64, with the bottom-screen companion for the AYN Thor.
+          Games without a companion pack use the second screens of GBA DS $(sed -n 's/^tag=//p' ci/gbads.txt) (kyannon/gba-ds, GPL-3.0).
           Built from ${target:0:12}. Install and use: see README.md. GBADuo itself offers this update when the library opens.
           EOF
           gh release create "v$VERSION" out/GBADuo-aarch64.AppImage out/GBADuo-aarch64.AppImage.sha256 \

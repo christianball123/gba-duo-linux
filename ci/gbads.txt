@@ -1,0 +1,4 @@
+# The GBA DS release whose second screens this port uses for games without a companion pack (https://github.com/kyannon/gba-ds).
+repo=https://github.com/kyannon/gba-ds.git
+tag=v2.0
+commit=e64c0f38bbf5263209414e7ca4948e0b118aeb58

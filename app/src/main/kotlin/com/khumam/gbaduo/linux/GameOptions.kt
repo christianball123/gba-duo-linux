@@ -78,6 +78,8 @@ object GameOptions {
                 action(context.getString(R.string.companion_pack), { storage.packId?.let { id -> PackStore(packsDir).byId(id)?.name ?: id } ?: context.getString(R.string.no_pack) }) {
                     companionPack(entry, storage) { screen.state.refresh() }
                 },
+                toggle("GBA DS second screen", { GbaDs.onFor(settings) }, enabled = { GbaDs.present && GbaDs.on && storage.packId == null },
+                    hint = { "For a game without a pack: the bottom screen GBA DS has for it, if any. A pack always comes first" }) { GbaDs.setFor(settings, it) },
                 header(context.getString(R.string.settings_group_picture)),
                 action(context.getString(R.string.game_settings_shader), { ShaderPage.label(storage.settings) }) {
                     App.push(ShaderPage(storage.dir))

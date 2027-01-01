@@ -115,6 +115,8 @@ object Settings {
                         s(R.string.pack_writes_turn_on) to { CompanionSettings.setAllowWrites(c, true); App.top?.onResume() }, "Cancel" to {})
                 }
             },
+            toggle("GBA DS second screens", { GbaDs.on }, enabled = { GbaDs.present },
+                hint = { "Games without a companion pack show their map, status page or HUD on the bottom screen, if GBA DS knows the game" }) { GbaDs.on = it },
             action("Bottom screen", { BottomLink.describe() }, hint = { "The Thor's second screen shows the companion while a game runs" }) {
                 App.overlay.message("Bottom screen", BottomLink.explain(), "OK" to {})
             },

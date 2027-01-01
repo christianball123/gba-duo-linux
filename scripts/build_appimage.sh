@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Assembles GBADuo for Linux into an AppImage from parts built beforehand (scripts/build.sh runs it all):
 #   build/native/libgbaduo.so   (scripts/build_native.sh)    app/build/install/app/lib/*.jar   (gradlew :app:installDist -Ptarget=...)
+#   build/native/libgbads.so    (scripts/build_gbads.sh)
 #   build/bottom/gbaduo-bottom  (scripts/build_bottom.sh)    a JDK with jlink (17 or newer) on PATH
 # Usage: build_appimage.sh <version> <out.AppImage>      ARCH=aarch64 (default: this machine's)
 set -euo pipefail
@@ -22,7 +23,7 @@ done
 ls "$A/usr/lib"/libSDL3.so "$A/usr/lib"/liblwjgl.so "$A/usr/lib"/liblwjgl_opengles.so >/dev/null
 # One SDL3 for the app and the bottom-screen helper (which asks for its soname)
 mv "$A/usr/lib/libSDL3.so" "$A/usr/lib/libSDL3.so.0"; ln -s libSDL3.so.0 "$A/usr/lib/libSDL3.so"
-cp "$B/native/libgbaduo.so" "$A/usr/lib/"
+cp "$B/native/libgbaduo.so" "$B/native/libgbads.so" "$A/usr/lib/"
 cp "$B/bottom/gbaduo-bottom" "$A/usr/bin/"
 strip --strip-unneeded "$A/usr/lib/libgbaduo.so" "$A/usr/bin/gbaduo-bottom"
 patchelf --set-rpath '$ORIGIN/../lib' "$A/usr/bin/gbaduo-bottom"
@@ -35,6 +36,7 @@ jlink --add-modules java.base,java.desktop,java.instrument,java.logging,jdk.unsu
 
 echo "$VER" > "$A/usr/share/gbaduo/VERSION"
 cp "$HERE/work/upstream/LICENSE" "$A/usr/share/gbaduo/LICENSE" 2>/dev/null || true
+cp "$HERE/work/gba-ds/LICENSE" "$A/usr/share/gbaduo/LICENSE.gba-ds"
 cp "$HERE/README.md" "$A/usr/share/gbaduo/"
 cp "$HERE/work/upstream/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" "$A/usr/share/icons/hicolor/192x192/apps/gbaduo.png"
 cp "$HERE/work/upstream/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" "$A/gbaduo.png"; ln -sf gbaduo.png "$A/.DirIcon"

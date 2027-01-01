@@ -11,6 +11,7 @@ case "$(uname -m)" in aarch64|arm64) ARCH=aarch64; TARGET=linux-arm64; JARDIR=li
 say() { printf '\n== %s\n' "$*"; }
 say "upstream GBADuo"; "$HERE/scripts/fetch_upstream.sh"
 say "libgbaduo"; "$HERE/scripts/build_native.sh" "$HERE/build/native"
+say "libgbads (GBA DS's second screens)"; "$HERE/scripts/build_gbads.sh" "$HERE/build/native"
 say "app ($TARGET)"; (cd "$HERE" && ./gradlew --no-daemon -q -Ptarget="$TARGET" :app:installDist)
 say "gbaduo-bottom"
 SDLDIR=$HERE/build/sdl3; rm -rf "$SDLDIR"; mkdir -p "$SDLDIR"
