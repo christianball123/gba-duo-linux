@@ -4,7 +4,11 @@ import android.view.KeyEvent
 import org.lwjgl.sdl.SDLEvents.*
 import org.lwjgl.sdl.SDLGamepad.*
 import org.lwjgl.sdl.SDLKeycode.*
+import org.lwjgl.sdl.SDLSensor.*
 import org.lwjgl.sdl.SDL_Event
+import org.lwjgl.system.MemoryStack
+import kotlin.math.atan2
+import kotlin.math.hypot
 
 /**
  * The controller and keyboard, as Android key codes (what upstream's ControlScheme and InputMapper work with). The Thor's
@@ -33,6 +37,14 @@ object Input {
     private const val COMBO_WINDOW_NS = 90_000_000L
     private const val TAP_NS = 50_000_000L
     private val COMBO = setOf(KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_START)
+
+    // For GBA DS's button layouts and tilted games: the buttons by place whatever their labels (GbaDs.PAD_*), and the sticks.
+    var places = 0
+        private set
+    var leftX = 0f; private set
+    var leftY = 0f; private set
+    var rightX = 0f; private set
+    var rightY = 0f; private set
 
     // Menu auto-repeat of directions.
     private var repeatCode = 0
@@ -63,7 +75,51 @@ object Input {
     }
 
     /** A press or release from elsewhere (the test script), handled as a controller button would be. */
-    fun inject(code: Int, down: Boolean, out: MutableList<Key>) = press(code, down, out)
+    fun inject(code: Int, down: Boolean, out: MutableList<Key>) { place(placeOf(code), down); press(code, down, out) }
+
+    private fun place(bit: Int, down: Boolean) { places = if (down) places or bit else places and bit.inv() }
+
+    /** A key's place on a controller labelled like a GBA (A on the right, B below it). */
+    private fun placeOf(code: Int): Int = when (code) {
+        KeyEvent.KEYCODE_BUTTON_A -> GbaDs.PAD_RIGHT
+        KeyEvent.KEYCODE_BUTTON_B -> GbaDs.PAD_BOTTOM
+        KeyEvent.KEYCODE_BUTTON_X -> GbaDs.PAD_TOP
+        KeyEvent.KEYCODE_BUTTON_Y -> GbaDs.PAD_LEFT
+        KeyEvent.KEYCODE_BUTTON_L1 -> GbaDs.PAD_L1
+        KeyEvent.KEYCODE_BUTTON_R1 -> GbaDs.PAD_R1
+        KeyEvent.KEYCODE_DPAD_UP -> GbaDs.PAD_UP
+        KeyEvent.KEYCODE_DPAD_DOWN -> GbaDs.PAD_DOWN
+        KeyEvent.KEYCODE_DPAD_LEFT -> GbaDs.PAD_DLEFT
+        KeyEvent.KEYCODE_DPAD_RIGHT -> GbaDs.PAD_DRIGHT
+        else -> 0
+    }
+
+    /** The controller's motor, 0 to 1; to be called again while it runs. */
+    fun rumble(level: Float) {
+        val now = System.nanoTime()
+        if (level == rumbling && (level == 0f || now < rumbleNext)) return
+        rumbling = level; rumbleNext = now + 60_000_000L
+        val v = (level.coerceIn(0f, 1f) * 0xFFFF).toInt().toShort()
+        for (pad in pads.values) SDL_RumbleGamepad(pad, v, v, if (level > 0f) 150 else 0)
+    }
+    private var rumbling = 0f
+    private var rumbleNext = 0L
+
+    /** The controller's motion sensors, if it has any, on or off. */
+    fun setMotion(on: Boolean) {
+        for (pad in pads.values) for (s in intArrayOf(SDL_SENSOR_GYRO, SDL_SENSOR_ACCEL))
+            if (SDL_GamepadHasSensor(pad, s) && SDL_GamepadSensorEnabled(pad, s) != on) SDL_SetGamepadSensorEnabled(pad, s, on)
+    }
+
+    private fun sensor(type: Int): FloatArray? = pads.values.firstOrNull { SDL_GamepadSensorEnabled(it, type) }?.let { pad ->
+        MemoryStack.stackPush().use { st -> val f = st.mallocFloat(3); if (SDL_GetGamepadSensorData(pad, type, f)) floatArrayOf(f[0], f[1], f[2]) else null }
+    }
+
+    /** How fast the controller turns like a steering wheel, degrees a second clockwise; NaN without a gyro. (SDL: y is the axis out of its face.) */
+    val turning: Float get() = sensor(SDL_SENSOR_GYRO)?.let { Math.toDegrees(-it[1].toDouble()).toFloat() } ?: Float.NaN
+
+    /** How far it is turned that way, in degrees; NaN without an accelerometer, or lying flat. (SDL: x right, z towards the player.) */
+    val lean: Float get() = sensor(SDL_SENSOR_ACCEL)?.takeIf { hypot(it[0], it[2]) > 3f }?.let { Math.toDegrees(-atan2(it[0], -it[2]).toDouble()).toFloat() } ?: Float.NaN
 
     /** Keys from one SDL event. */
     fun handle(e: SDL_Event, out: MutableList<Key>) {
@@ -79,6 +135,7 @@ object Input {
             SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_EVENT_GAMEPAD_BUTTON_UP -> {
                 val b = e.gbutton()
                 val pad = pads[b.which()] ?: return
+                place(PLACES[b.button().toInt()] ?: 0, b.down())
                 val code = buttonCode(pad, b.button().toInt()) ?: return
                 press(code, b.down(), out)
             }
@@ -88,14 +145,17 @@ object Input {
                 when (a.axis().toInt()) {
                     SDL_GAMEPAD_AXIS_LEFT_TRIGGER -> { val on = if (l2) v > 8000 else v > 16000; if (on != l2) { l2 = on; press(KeyEvent.KEYCODE_BUTTON_L2, on, out) } }
                     SDL_GAMEPAD_AXIS_RIGHT_TRIGGER -> { val on = if (r2) v > 8000 else v > 16000; if (on != r2) { r2 = on; press(KeyEvent.KEYCODE_BUTTON_R2, on, out) } }
-                    SDL_GAMEPAD_AXIS_LEFTX -> stickX = stick(stickX, v, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, out)
-                    SDL_GAMEPAD_AXIS_LEFTY -> stickY = stick(stickY, v, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, out)
+                    SDL_GAMEPAD_AXIS_LEFTX -> { leftX = v / 32767f; stickX = stick(stickX, v, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, out) }
+                    SDL_GAMEPAD_AXIS_LEFTY -> { leftY = v / 32767f; stickY = stick(stickY, v, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, out) }
+                    SDL_GAMEPAD_AXIS_RIGHTX -> rightX = v / 32767f
+                    SDL_GAMEPAD_AXIS_RIGHTY -> rightY = v / 32767f
                 }
             }
             SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP -> {
                 val k = e.key()
                 if (k.repeat()) return
                 val code = keyboardCode(k.key()) ?: return
+                place(placeOf(code), k.down())
                 press(code, k.down(), out)
             }
         }
@@ -157,10 +217,18 @@ object Input {
         gated.clear()   // presses the game never saw: nothing to release
         for (code in held.keys.toList()) { held[code] = 1; press(code, false, out) }
         held.clear(); stickX = 0; stickY = 0; l2 = false; r2 = false; repeatCode = 0
+        places = 0; leftX = 0f; leftY = 0f; rightX = 0f; rightY = 0f
         comboActive = false
         for (code in owedUps.keys) out += Key(code, false)
         owedUps.clear()
     }
+
+    private val PLACES = mapOf(
+        SDL_GAMEPAD_BUTTON_SOUTH to GbaDs.PAD_BOTTOM, SDL_GAMEPAD_BUTTON_EAST to GbaDs.PAD_RIGHT, SDL_GAMEPAD_BUTTON_WEST to GbaDs.PAD_LEFT,
+        SDL_GAMEPAD_BUTTON_NORTH to GbaDs.PAD_TOP, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER to GbaDs.PAD_L1, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER to GbaDs.PAD_R1,
+        SDL_GAMEPAD_BUTTON_DPAD_UP to GbaDs.PAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN to GbaDs.PAD_DOWN,
+        SDL_GAMEPAD_BUTTON_DPAD_LEFT to GbaDs.PAD_DLEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT to GbaDs.PAD_DRIGHT,
+    )
 
     private fun buttonCode(pad: Long, button: Int): Int? = when (button) {
         SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH ->

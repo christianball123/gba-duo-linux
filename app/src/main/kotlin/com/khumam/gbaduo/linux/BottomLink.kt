@@ -206,7 +206,7 @@ class BottomLink(private val onTouch: (PointerEventType, Float, Float) -> Unit) 
             append("While a game runs, its companion (the pack's map, stats and buttons, or the blank art) is drawn on the bottom screen. ")
             append("On ArmadaOS it is opened with armada-run-bottom, so it also works in Steam Game Mode; elsewhere it opens a window on the second display. ")
             append("Touch on the bottom screen works like on Android. ")
-            append("A game without a pack shows GBA DS's second screen for it, if GBA DS knows the game; that one does not react to touch. ")
+            append("A game without a pack shows GBA DS's second screen for it, if GBA DS knows the game; a tap turns its pages. ")
             if (helperExe() == null) append("\n\nThe bottom screen helper (gbaduo-bottom) is missing from this build, so the companion can only be shown over the game (quick menu > Companion screen).")
             lastStatus?.let { append("\n\nLast game: $it.") }
             append("\n\nCompanion mode in Settings picks what it shows; Off leaves the bottom screen alone.")

@@ -26,6 +26,7 @@
 #include <mgba/internal/gb/gb.h>
 #include <mgba/internal/gba/gba.h>
 #include "libretro.h"
+#include "pad.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "GbaDs", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "GbaDs", __VA_ARGS__)
@@ -82,6 +83,9 @@ static struct {
     uint8_t* (*state)(size_t*);
     bool (*cheat)(const char* const*, int);
     void (*second)(bool);
+    uint32_t (*keys)(uint32_t, const GbaduoPad*);
+    void (*set)(int, int);
+    uint32_t (*info)(float*);
 } ds;
 
 static pthread_mutex_t coreLock = PTHREAD_MUTEX_INITIALIZER;   /* opening the library, and supported() against a load */
@@ -100,6 +104,17 @@ static int savestateContext = RETRO_SAVESTATE_CONTEXT_NORMAL;
 static pthread_mutex_t secondLock = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t secondPx[HALF_W * HALF_H];
 static jlong secondSeq;
+
+static float secondAngle;          /* ...turned this far (degrees): the logo of a game that is tilted */
+
+/* the controls beyond keysNow, and the settings, from the main thread; what the game has (HAS_*), for it */
+static pthread_mutex_t padLock = PTHREAD_MUTEX_INITIALIZER;
+static GbaduoPad padNow;
+static int settings[SET_COUNT] = { [SET_STRETCH] = 1, [SET_PAGES] = 1 };
+static char sunNow[4] = "6";
+static bool optionsChanged;
+static volatile uint32_t infoNow;
+static volatile uint16_t rumbleNow;
 
 /* the battery save */
 static char* savePath;
@@ -133,6 +148,11 @@ static void ds_log(enum retro_log_level level, const char* fmt, ...) {
     else if (level == RETRO_LOG_INFO) LOGI("%s", msg);
 }
 
+static bool ds_rumble(unsigned port, enum retro_rumble_effect effect, uint16_t strength) {
+    if (!port && effect == RETRO_RUMBLE_STRONG) rumbleNow = strength;
+    return true;
+}
+
 static bool ds_environment(unsigned cmd, void* data) {
     switch (cmd) {
     case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: ((struct retro_log_callback*) data)->log = ds_log; return true;
@@ -145,9 +165,12 @@ static bool ds_environment(unsigned cmd, void* data) {
         struct retro_variable* v = data;
         v->value = NULL;
         if (!strcmp(v->key, "gbads_views")) v->value = "disabled";
+        else if (!strcmp(v->key, "gbads_rumble")) v->value = "enabled";
+        else if (!strcmp(v->key, "gbads_solar_level")) v->value = sunNow;
         return v->value != NULL;   /* (the others: their defaults) */
     }
-    case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE: *(bool*) data = false; return true;
+    case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE: *(bool*) data = optionsChanged; optionsChanged = false; return true;
+    case RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE: ((struct retro_rumble_interface*) data)->set_rumble_state = ds_rumble; return true;
     case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT: *(int*) data = savestateContext; return true;
     case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: rateIn = ((const struct retro_system_av_info*) data)->timing.sample_rate; return true;
     case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS: return true;
@@ -222,6 +245,7 @@ static bool ds_library(void) {
     SYM(rewind_state, "retro_gbaduo_rewind") SYM(unserialize, "retro_unserialize")
     SYM(cheat_reset, "retro_cheat_reset") SYM(supported, "retro_gbaduo_supported") SYM(ram, "retro_gbaduo_ram")
     SYM(state, "retro_gbaduo_state") SYM(cheat, "retro_gbaduo_cheat") SYM(second, "retro_gbaduo_second")
+    SYM(keys, "retro_gbaduo_keys") SYM(set, "retro_gbaduo_set") SYM(info, "retro_gbaduo_info")
 #undef SYM
     ds.set_environment(ds_environment);
     ds.set_video_refresh(ds_video);
@@ -374,6 +398,8 @@ JNIEXPORT jint JNICALL FN(load)(JNIEnv* env, jobject thiz, jbyteArray rom, jstri
         pictureW = FN(videoWidth)(env, thiz), pictureH = FN(videoHeight)(env, thiz);
         struct retro_game_info game = { .path = romPath };
         savestateContext = RETRO_SAVESTATE_CONTEXT_NORMAL;
+        infoNow = 0, rumbleNow = 0, secondAngle = 0;
+        for (int i = 0; i < SET_COUNT; ++i) ds.set(i, settings[i]);
         ok = picture && pictureW <= FRAME_W && pictureH <= FRAME_H && ds.load_game(&game);
         if (ok) {
             struct retro_system_av_info av;
@@ -423,10 +449,24 @@ JNIEXPORT void JNICALL FN(unload)(JNIEnv* env, jobject thiz) {
 
 JNIEXPORT void JNICALL FN(runFrame)(JNIEnv* env, jobject thiz, jint keys, jboolean confirm) {
     if (!playing) { UP(runFrame)(env, thiz, keys, confirm); return; }
-    keysNow = (uint32_t) keys;
     if (soundN > SOUND_FRAMES / 2) soundN = 0, soundPos = 0;   /* (nobody is listening) */
+    GbaduoPad pad;
+    int set[SET_COUNT];
+    pthread_mutex_lock(&padLock);
+    pad = padNow;
+    memcpy(set, settings, sizeof(set));
+    pthread_mutex_unlock(&padLock);
+    for (int i = 0; i < SET_COUNT; ++i) ds.set(i, set[i]);
     ds.second(secondOn);
+    keysNow = ds.keys((uint32_t) keys, &pad);
     ds.run();
+    float angle;
+    infoNow = ds.info(&angle);
+    if (fabsf(angle - secondAngle) > 0.2f || (!angle && secondAngle)) {
+        pthread_mutex_lock(&secondLock);
+        secondAngle = angle, ++secondSeq;
+        pthread_mutex_unlock(&secondLock);
+    }
     mirror_ram();
     if (++saveCheck >= 30) saveCheck = 0, save_keep();
 }
@@ -659,33 +699,60 @@ static inline uint32_t blend(uint32_t a, uint32_t b, int m) {
     return rb | g | 0xFF000000u;
 }
 
-/* The second screen into [out], [w] x [h] RGBA: as large as fits, in the middle, black around it. Returns the picture's number,
- * and draws nothing when that is still [seen]. Main thread. */
+/* The part of GBA DS's second half that is shown, in its pixels: all of it, or a Game Boy's own picture when the game goes over
+ * both screens, so that it is as large as the other half and joins it. */
+static int cropX, cropY, cropW = HALF_W, cropH = HALF_H;
+/* ...and where the last picture was put on the screen. */
+static int putX, putY, putW, putH;
+
+/* The picture turned [angle] degrees clockwise about its middle, what comes in from outside in its corner's colour. */
+static void turned(uint32_t* px, float angle) {
+    static uint32_t from[HALF_W * HALF_H];
+    memcpy(from, px, sizeof(from));
+    const float c = cosf(angle * (float) (M_PI / 180)), s = sinf(angle * (float) (M_PI / 180));
+    for (int y = 0; y < HALF_H; ++y)
+        for (int x = 0; x < HALF_W; ++x) {
+            float dx = x + 0.5f - HALF_W / 2, dy = y + 0.5f - HALF_H / 2;
+            float u = c * dx + s * dy + HALF_W / 2, v = -s * dx + c * dy + HALF_H / 2;
+            px[y * HALF_W + x] = u < 0 || v < 0 || u >= HALF_W || v >= HALF_H ? from[0] : from[(int) v * HALF_W + (int) u];
+        }
+}
+
+/* The second screen into [out], [w] x [h] RGBA: as large as fits, in the middle, black around it; at the top, against the
+ * other screen, while the game goes over both. Returns the picture's number, and draws nothing when that is still [seen].
+ * Main thread. */
 JNIEXPORT jlong JNICALL DS(second)(JNIEnv* env, jobject thiz, jobject out, jint w, jint h, jlong seen) {
     static uint32_t px[HALF_W * HALF_H];
-    static int mapW, mapH, *sx, *mx, *sy, *my;
+    static int mapW, mapH, mapN, mapTop, *sx, *mx, *sy, *my;
     uint32_t* d = (*env)->GetDirectBufferAddress(env, out);
     if (!d || w < 1 || h < 1 || (*env)->GetDirectBufferCapacity(env, out) < (jlong) w * h * 4) return seen;
     pthread_mutex_lock(&secondLock);
     jlong seq = secondSeq;
+    float angle = secondAngle;
     if (seq != seen) memcpy(px, secondPx, sizeof(px));
     pthread_mutex_unlock(&secondLock);
     if (seq == seen) return seen;
-    if (mapW != w || mapH != h) {
+    if (angle) turned(px, angle);
+    const bool stretched = infoNow & NOW_STRETCHED;
+    cropX = cropY = 0, cropW = HALF_W, cropH = HALF_H;
+    if (stretched && pictureW && pictureW < FRAME_W) cropW = pictureW * 2, cropH = pictureH * 2, cropX = (HALF_W - cropW) / 2, cropY = (HALF_H - cropH) / 2;
+    if (mapW != w || mapH != h || mapN != cropW || mapTop != stretched) {
         free(sx), free(mx), free(sy), free(my);
         sx = malloc(sizeof(int) * w), mx = malloc(sizeof(int) * w), sy = malloc(sizeof(int) * h), my = malloc(sizeof(int) * h);
         if (!sx || !mx || !sy || !my) { mapW = 0; return seen; }
-        int pw = w, ph = (int) ((int64_t) w * HALF_H / HALF_W);
-        if (ph > h) ph = h, pw = (int) ((int64_t) h * HALF_W / HALF_H);
-        axis(sx, mx, w, (w - pw) / 2, pw, HALF_W);
-        axis(sy, my, h, (h - ph) / 2, ph, HALF_H);
-        mapW = w, mapH = h;
+        putW = w, putH = (int) ((int64_t) w * cropH / cropW);
+        if (putH > h) putH = h, putW = (int) ((int64_t) h * cropW / cropH);
+        putX = (w - putW) / 2, putY = stretched ? 0 : (h - putH) / 2;
+        axis(sx, mx, w, putX, putW, cropW);
+        axis(sy, my, h, putY, putH, cropH);
+        mapW = w, mapH = h, mapN = cropW, mapTop = stretched;
     }
+    const uint32_t* src = px + (size_t) cropY * HALF_W + cropX;
     for (int y = 0; y < h; ++y) {
         uint32_t* row = d + (size_t) y * w;
         if (sy[y] < 0) { for (int x = 0; x < w; ++x) row[x] = 0xFF000000u; continue; }
         if (y && sy[y] == sy[y - 1] && !my[y] && !my[y - 1]) { memcpy(row, row - w, (size_t) w * 4); continue; }
-        const uint32_t *a = px + (size_t) sy[y] * HALF_W, *b = my[y] ? a + HALF_W : a;
+        const uint32_t *a = src + (size_t) sy[y] * HALF_W, *b = my[y] ? a + HALF_W : a;
         for (int x = 0; x < w; ++x) {
             int s = sx[x];
             if (s < 0) { row[x] = 0xFF000000u; continue; }
@@ -696,3 +763,51 @@ JNIEXPORT jlong JNICALL DS(second)(JNIEnv* env, jobject thiz, jobject out, jint 
     }
     return seq;
 }
+
+/* A finger on the second screen (main thread): [type] 1 down, 2 moved, 0 up, at [x], [y] of the picture second() drew last. */
+JNIEXPORT void JNICALL DS(touch)(JNIEnv* env, jobject thiz, jint type, jfloat x, jfloat y) {
+    if (!putW || !putH) return;
+    x = ((x - putX) * cropW / putW + cropX) / 2, y = ((y - putY) * cropH / putH + cropY) / 2;
+    pthread_mutex_lock(&padLock);
+    if (type == 1) ++padNow.touches, padNow.down = true, padNow.x0 = x, padNow.y0 = y;
+    if (type == 1 || padNow.down) padNow.x = x, padNow.y = y;
+    if (!type) padNow.down = false;
+    pthread_mutex_unlock(&padLock);
+}
+
+/* The controller beside the GBA's buttons: PAD_* by place, the sticks; the motion sensors (degrees a second, degrees; NaN: none). */
+JNIEXPORT void JNICALL DS(pad)(JNIEnv* env, jobject thiz, jint buttons, jfloat lx, jfloat ly, jfloat rx, jfloat ry, jfloat gyro, jfloat lean) {
+    pthread_mutex_lock(&padLock);
+    padNow.buttons = (uint32_t) buttons;
+    padNow.lx = lx, padNow.ly = ly, padNow.rx = rx, padNow.ry = ry;
+    padNow.hasGyro = !isnan(gyro), padNow.hasLean = !isnan(lean);
+    padNow.gyro = padNow.hasGyro ? gyro : 0, padNow.lean = padNow.hasLean ? lean : 0;
+    pthread_mutex_unlock(&padLock);
+}
+
+/* The second screen's next page, if it has one to turn to. */
+JNIEXPORT void JNICALL DS(turnPage)(JNIEnv* env, jobject thiz) {
+    pthread_mutex_lock(&padLock);
+    ++padNow.turns;
+    pthread_mutex_unlock(&padLock);
+}
+
+/* SET_* (pad.h); kept for the games after this one too. */
+JNIEXPORT void JNICALL DS(set)(JNIEnv* env, jobject thiz, jint what, jint value) {
+    if (what < 0 || what >= SET_COUNT) return;
+    pthread_mutex_lock(&padLock);
+    settings[what] = value;
+    pthread_mutex_unlock(&padLock);
+}
+
+/* The sunlight the cartridge's sensor sees, 0 to 10. */
+JNIEXPORT void JNICALL DS(setSun)(JNIEnv* env, jobject thiz, jint level) {
+    snprintf(sunNow, sizeof(sunNow), "%d", level < 0 ? 0 : level > 10 ? 10 : level);
+    optionsChanged = true;
+}
+
+/* HAS_* and NOW_* (pad.h), as of the last frame. */
+JNIEXPORT jint JNICALL DS(info)(JNIEnv* env, jobject thiz) { return playing ? (jint) infoNow : 0; }
+
+/* How hard the cartridge's motor runs, 0 to 65535. */
+JNIEXPORT jint JNICALL DS(rumble)(JNIEnv* env, jobject thiz) { return playing ? rumbleNow : 0; }

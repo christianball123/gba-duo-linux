@@ -71,9 +71,19 @@ or status page, kept up to date, or the score and lives moved off the game's pic
   engine load in the other.
 - **Turning it off:** Settings → Companion → GBA DS second screens, or **X** on a game for that game alone. Hiding the bottom screen
   in the in-game menu puts a moved HUD back in the game's picture.
-- **Not covered:** these screens do not react to touch. Games that GBA DS stretches over both screens (pinball tables, DK: King of
-  Swing) are not shown that way here and run as before. Hardcore mode always uses GBADuo's own engine, as RetroAchievements has not
-  approved GBA DS for it.
+- **Games over both screens:** pinball tables, DK: King of Swing, Mario Power Tennis, Doom and others get a view that goes on from the
+  top screen to the bottom one. GBA DS runs one or two more copies of the game for it, so if such a game is slow, turn **Game over both
+  screens** off in the in-game menu. **Same size on both screens** shrinks the top half so that the two join at one scale.
+- **Pages:** where a game has several, a tap on the bottom screen, a press on the right stick or the in-game menu turns to the next one.
+  Settings → Companion → Pages turn by themselves switches the automatic turning.
+- **Tilting games:** WarioWare: Twisted! is played by turning the dial on the bottom screen, Yoshi Topsy-Turvy with L and R, the left
+  stick or a drag, and Kirby Tilt 'n' Tumble with the left stick or a drag (R or a tap flicks). The device's own motion sensor is used
+  too if SDL finds one.
+- **Other controls:** for the games GBA DS has them for, **Buttons** in the in-game menu changes to the console version's layout
+  (four buttons or SNES) or to two sticks in shooters. The menu also has **Sunlight** (Boktai) and **Faster CPU** for games that ask for
+  them, and Settings has cartridge rumble and the Game Boy Player's.
+- **Not covered:** GBA DS's own picture options (bezels, palettes, shaders, custom logos) and its screen swap. Hardcore mode always uses
+  GBADuo's own engine, as RetroAchievements has not approved GBA DS for it.
 
 ## Settings
 
@@ -118,7 +128,7 @@ cheat database), IPS/UPS/BPS patches, and save import (`.sav`, `.srm`, `.sa1`, `
 
 - **Engine:** the emulator is upstream's own native library (mGBA 0.10.5, Lua, rcheevos, the slang shader chain), built for Linux from
   the pinned release in `ci/upstream.txt`.
-- **GBA DS:** its libretro core, built from the commit in `ci/gbads.txt` with a few functions added (`native/gbads/core_extra.inc`), is a
+- **GBA DS:** its libretro core, built from the commit in `ci/gbads.txt` with a few functions added (`native/gbads/core_extra.inc` and `core_play.inc`), is a
   library of its own, `libgbads.so`. `native/gbads/bridge.c` is its frontend and stands in front of the engine's JNI functions.
 - **App code:** upstream's Kotlin (library, packs, companion runtime, cheats, achievements, scraping, saves) is compiled unchanged for the
   desktop JVM. Small stand-ins replace the Android APIs it uses.
@@ -136,7 +146,8 @@ The `release` workflow builds and smoke-tests it on GitHub's arm64 runner for ev
 
 ## Known limits
 
-- GBA DS second screens have been tested with test ROMs on a PC, not yet with commercial games or on a Thor.
+- GBA DS second screens, games over both screens and the extra controls have been tested with test ROMs on a PC, not yet with
+  commercial games or on a Thor.
 - If the bottom screen stays black, look at Settings → Companion → Bottom screen and the helper log.
 - Android's system file picker and share sheet have no equivalent here; the built-in file browser takes their place.
 - mGBA 0.10.5 fails two edge cases in jsmolka's arm and thumb test ROMs (tests 235 and 230). These come from upstream mGBA, not

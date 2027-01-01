@@ -8,8 +8,8 @@
 #include <mgba/internal/gb/gb.h>
 #include <mgba/internal/gba/gba.h>
 
-/* Whether this core puts something other than the logo on the second screen for the game (as second_logo_only_game with the
- * two-screen views off, which needs an open game). head (n bytes): the ROM's start, for the code GBA DS names the game by.
+/* Whether GBA DS has more for the game than its logo: a second screen or a view over both (as second_logo_only_game, which needs
+ * an open game), controls of its own, or a cartridge that is tilted. head (n bytes): the ROM's start, for the code GBA DS names the game by.
  * crc: the whole file's CRC32. Not while a game is open. */
 RETRO_API bool retro_gbaduo_supported(const uint8_t* head, size_t n, uint32_t crc) {
 	char c[5] = "";
@@ -21,7 +21,9 @@ RETRO_API bool retro_gbaduo_supported(const uint8_t* head, size_t n, uint32_t cr
 	}
 	profile_set_rom(c, crc);
 	const MapProfile* p = profile_find(c);
-	bool ok = p && (!p->logoOnly || p->snap.showMin || p->hud.on[0].addr || p->gyroDial);
+	bool ok = p && (!p->logoOnly || p->snap.showMin || p->hud.on[0].addr || p->gyroDial || p->tiltDial || p->tall.on[0].addr || p->climb.on[0].addr ||
+	                p->above.on[0].addr || p->gbTwin.on[0].addr || p->controls.fourFace || p->controls.snes.bottom || p->controls.fps);
+	if (strchr("cg", c[0]) && n > 0x147 && head[0x147] == 0x22) ok = true; /* (a Game Boy's tilt cartridge, known to GBA DS or not) */
 	profile_set_rom(NULL, 0);
 	return ok;
 }
@@ -69,15 +71,28 @@ RETRO_API size_t retro_gbaduo_rewind(uint8_t* buf, size_t len) {
 	return n;
 }
 
+/* The second screen set up again between frames, from the settings as they are now */
+static void gbaduo_reopen(void) {
+	char code[5];
+	snprintf(code, sizeof(code), "%.4s", sec.subCode[0] ? sec.subCode : emu.gameCode);
+	cfg.tallLive = cfg.map && gbaduoSet[SET_STRETCH];
+	if (!cfg.map) {
+		/* (with the second screen off GBA DS opens nothing, and leaves what the two-screen views had running: first set up
+		 * for one screen, which closes them) */
+		cfg.map = true;
+		second_switch(romPath, code, 1);
+		cfg.map = false;
+	}
+	second_switch(romPath, code, cfg.map ? 2 : 1);
+	core_idle_picture();
+}
+
 /* Between frames: the second screen on or off. Off, the game is set up as on a one-screen device, so nothing is moved off its
  * picture (the core's own option for it leaves a moved HUD off both screens). */
 RETRO_API void retro_gbaduo_second(bool on) {
 	if (!loaded || cfg.map == on) return;
-	char code[5];
-	snprintf(code, sizeof(code), "%.4s", sec.subCode[0] ? sec.subCode : emu.gameCode);
 	cfg.map = on;
-	second_switch(romPath, code, on ? 2 : 1);
-	core_idle_picture();
+	gbaduo_reopen();
 }
 
 /* One cheat, all its lines or none, read as GBADuo reads them. */

@@ -132,7 +132,7 @@ class PlayerScreen private constructor(
         val ambientOn = storage.settings.getString(GameSettingsKeys.AMBIENT) == GameSettingsKeys.AMBIENT_ON
         gameView.setAmbient(ambientOn)
         val cheatAccess = HardcoreMode.cheatAccess(context)
-        gbaDs = wantsGbaDs() && GbaDs.arm(romBytes, header.platform.id, crc32)
+        gbaDs = wantsGbaDs() && GbaDs.arm(romBytes, header.platform.id, crc32, storage.settings)
         emu = EmuThread(romBytes, storage.saveFile.absolutePath, gameView, AudioOut(), input, cheatAccess.generation)
         emu.hardcore = hardcore
         // No history to keep (and no cost) when no key can rewind.
@@ -318,7 +318,16 @@ class PlayerScreen private constructor(
         )
     }
 
-    private fun newBottomLink() = BottomLink { type, x, y -> companionLayer?.pointer(type, x, y, true) }
+    private fun newBottomLink() = BottomLink { type, x, y ->
+        if (gbaDs) gbaDsTouch(type, x, y) else companionLayer?.pointer(type, x, y, true)
+    }
+
+    private fun gbaDsTouch(type: PointerEventType, x: Float, y: Float) = when (type) {
+        PointerEventType.Press -> GbaDs.touch(1, x, y)
+        PointerEventType.Move -> GbaDs.touch(2, x, y)
+        PointerEventType.Release, PointerEventType.Exit -> GbaDs.touch(0, x, y)
+        else -> Unit
+    }
 
     /** The companion's mode puts it on the bottom screen (the in-game menu can then hide and show it). */
     private var bottomPossible = false
@@ -401,6 +410,7 @@ class PlayerScreen private constructor(
             // The bottom screen: shown or hidden for this game (unless there is no second screen at all).
             if (bottomPossible && bottom?.gaveUp != true) add(toggle("Bottom screen", { bottom != null },
                 hint = { if (bottom != null) BottomLink.describe() else if (gbaDs) "Hidden: the game shows its whole picture on its own screen" else "Hidden: the companion can be shown over the game instead" }) { setBottomShown(it) })
+            if (gbaDs) addAll(gbaDsMenu())
             if (companion != null) add(action(context.getString(if (companionHasScreen) R.string.focus_companion else R.string.companion_show),
                 hint = { if (companionHasScreen) "Use the controller on the bottom screen; the game waits. B goes back" else null }) { menu = null; showCompanion() })
             // Checked when the menu opens: a later copy may have worked.
@@ -441,6 +451,33 @@ class PlayerScreen private constructor(
             add(action("Quit game", hint = { "Back to the library; the game is auto-saved if Auto save is on" }) { quit() })
         }
     }
+
+    /** In-game menu: what GBA DS has for this game. */
+    private fun gbaDsMenu(): List<MenuItem> = buildList {
+        val info = GbaDs.info()
+        val game = storage.settings
+        fun has(bit: Int) = info and bit != 0
+        if (has(GbaDs.NOW_PAGES)) add(action("Turn the bottom screen's page", hint = { "Also: tap the bottom screen, or press the right stick in" }) { GbaDs.turnPage(); closeMenu() })
+        if (has(GbaDs.HAS_STRETCH) && bottomPossible && bottom?.gaveUp != true) {
+            add(toggle("Game over both screens", { GbaDs.stretch(game) },
+                hint = { "The view goes on from the top screen to the bottom one. Off: the game alone, for when it runs slowly" }) { GbaDs.setStretch(game, it) })
+            add(toggle("Same size on both screens", { GbaDs.sameSize }, enabled = { GbaDs.stretch(game) && !aspectStretched },
+                hint = { "Makes the top half as small as the bottom one, so the two join" }) { GbaDs.sameSize = it })
+        }
+        val other = if (has(GbaDs.HAS_STICKS)) "Two sticks" else if (has(GbaDs.HAS_SNES)) "SNES" else if (has(GbaDs.HAS_FOUR)) "Four buttons" else null
+        if (other != null) add(choice("Buttons", listOf(GbaDs.LAYOUT_GBA, GbaDs.LAYOUT_OTHER) + (if (has(GbaDs.HAS_AUTO)) listOf(GbaDs.LAYOUT_AUTO) else emptyList()),
+            { when (it) { GbaDs.LAYOUT_OTHER -> other; GbaDs.LAYOUT_AUTO -> "Auto"; else -> "GBA" } }, { GbaDs.layout(game) },
+            hint = { when (GbaDs.layout(game)) {
+                GbaDs.LAYOUT_GBA -> "As on a GBA. $other: " + if (other == "Two sticks") "the left stick walks, the right one turns, R fires" else "the face buttons as in the game's console version"
+                GbaDs.LAYOUT_AUTO -> "$other while playing, GBA in menus"
+                else -> if (other == "Two sticks") "The left stick walks, the right one turns, R fires" else "The face buttons as in the game's console version"
+            } }) { GbaDs.setLayout(game, it) })
+        if (has(GbaDs.HAS_SUN)) add(choice("Sunlight", (0..10).toList(), { if (it == 0) "Dark" else if (it == 10) "Full sun" else "$it" }, { GbaDs.sun(game) },
+            hint = { "What the cartridge's sun sensor sees" }) { GbaDs.setSun(game, it) })
+        if (has(GbaDs.HAS_CPU)) add(toggle("Faster CPU", { GbaDs.fastCpu(game) }, hint = { "This game ran slowly on a real GBA; this makes it smoother" }) { GbaDs.setFastCpu(game, it) })
+    }
+
+    private val aspectStretched: Boolean get() = gameView.aspectRatio == AspectRatio.STRETCH
 
     /** The running game's achievements; still paused, B comes back to the quick menu. */
     private fun achievementsMenu(list: AchievementList) {
@@ -533,7 +570,7 @@ class PlayerScreen private constructor(
         if (key.repeat > 0) return true
         if (key.code == KeyEvent.KEYCODE_BACK) { if (key.down) openQuickMenu(); return true }
         return when (val result = input.onKey(key.code, key.down, key.repeat)) {
-            KeyResult.Ignored -> false
+            KeyResult.Ignored -> (gbaDs && key.code == KeyEvent.KEYCODE_BUTTON_THUMBR).also { if (it && key.down) GbaDs.turnPage() }
             KeyResult.Consumed -> true
             is KeyResult.Action -> { if (setUp || result.action == HotkeyAction.QUICK_MENU) perform(result.action); true }
         }
@@ -563,7 +600,7 @@ class PlayerScreen private constructor(
     private val perfMeter = PerfMeter()
 
     override fun draw(w: Int, h: Int) {
-        gameView.drawFrame(w, h, force = true)
+        gameView.drawFrame(w, if (gbaDs) stretchedHeight(w, h) else h, force = true)
         if (perfMode != PerfOverlay.OFF) {
             val now = System.nanoTime()
             if (now - perfAt > 500_000_000L) {
@@ -585,6 +622,24 @@ class PlayerScreen private constructor(
             ui.draw(0f, 0f, w.toFloat(), h.toFloat(), w, h)
         }
         serviceBottom()
+    }
+
+    /**
+     * The height, from the bottom edge up, that the picture gets of a [w] x [h] screen: all of it, but while GBA DS has the game
+     * over both screens only the picture's own, so that it meets the other half; and no more than that half's with [GbaDs.sameSize].
+     */
+    private fun stretchedHeight(w: Int, h: Int): Int {
+        val link = bottom
+        if (link == null || GbaDs.info() and GbaDs.NOW_STRETCHED == 0 || aspectStretched) return h
+        val (vw, vh) = if (header.platform.id == "gba") 240 to 160 else 160 to 144
+        val fit = ScreenFit.viewport(w, h, vw, vh, gameView.aspectRatio, gameView.integerScaling)
+        if (!GbaDs.sameSize || link.panelW <= 0) return fit.height
+        // The Thor's panels: 6.0" of 1920 x 1080 and 3.92" of 1240 x 1080. Elsewhere pixels are taken to be equally large.
+        val thor = maxOf(w, h) == 1920 && minOf(w, h) == 1080 && setOf(link.panelW, link.panelH) == setOf(1240, 1080)
+        val bottomWidth = minOf(link.panelW.toFloat(), link.panelH.toFloat() * vw / vh) * if (thor) 367.2f / 419.5f else 1f
+        if (bottomWidth >= fit.width) return fit.height
+        val height = (bottomWidth * fit.height / fit.width).toInt()
+        return if (gameView.integerScaling) (height / vh).coerceAtLeast(1) * vh else height
     }
 
     /** The bottom screen: its window's state, fingers, and the companion page every 30 ms at most when it changed. */
@@ -611,6 +666,12 @@ class PlayerScreen private constructor(
     /** GBA DS's second screen, whenever its picture changed. */
     private fun serviceGbaDs(link: BottomLink?) {
         if (!setUp) return
+        val info = GbaDs.info()
+        val motion = info and (GbaDs.HAS_DIAL or GbaDs.HAS_TILT) != 0
+        if (motion) Input.setMotion(true)
+        GbaDs.pad(Input.places, Input.leftX, Input.leftY, Input.rightX, Input.rightY, if (motion) Input.turning else Float.NaN, if (motion) Input.lean else Float.NaN)
+        // (WarioWare: Twisted! runs its motor all through; GBA DS leaves it off, as it is more than a handheld's is made for)
+        Input.rumble(if (emu.paused || emu.away || !GbaDs.rumbleOn || info and GbaDs.HAS_DIAL != 0) 0f else GbaDs.rumble() / 65535f * 0.5f)
         GbaDs.setSecond(link != null && !link.gaveUp)
         if (link == null || link.gaveUp) return
         link.service()
@@ -670,6 +731,7 @@ class PlayerScreen private constructor(
         RetroAchievements.removeGameListener(achievements)
         emu.shutdown()
         emu.join(10_000)   // it closes the core and the speaker itself, and queues the last copy to the save folder
+        if (gbaDs) { Input.rumble(0f); Input.setMotion(false) }
         if (gbaDs && !emu.isAlive) GbaDs.disarm()
         if (saveMirror != null) closing += storage
         gameView.onDetachedFromWindow()

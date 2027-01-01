@@ -52,4 +52,10 @@ cat "$W/app2.log"
 [ "$rc" = 0 ] || { echo "FAIL: app exited with $rc in the GBA DS test"; exit 1; }
 grep -q "GBA DS runs the game" "$W/app2.log" || { echo "FAIL: GBA DS did not run the game"; exit 1; }
 awk '{exit !($1 > 0.03)}' "$W/shots/gbads-blue.txt" || { echo "FAIL: GBA DS's map is not on the bottom screen"; exit 1; }
+# A game over both screens: GBA DS's Game Boy test ROM with two rooms, the other one from a copy of the game.
+export GBADUO_SCRIPT="10:shot=$W/shots/gbads-both.png 11:quit" GBADUO_BOTTOM_LOG=$W/bottom3.log
+rc=0; timeout 120 "$APP" --appimage-extract-and-run --windowed --size 640x480 "$W/gbads/gbads-test-rooms.gb" > "$W/app3.log" 2>&1 || rc=$?
+cat "$W/app3.log"
+[ "$rc" = 0 ] || { echo "FAIL: app exited with $rc in the two-screen test"; exit 1; }
+grep -q "the other screen from the copy" "$W/app3.log" || { echo "FAIL: the game did not come up over both screens"; exit 1; }
 echo "smoke test passed"

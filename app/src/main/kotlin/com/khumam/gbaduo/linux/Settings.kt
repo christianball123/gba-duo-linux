@@ -117,6 +117,12 @@ object Settings {
             },
             toggle("GBA DS second screens", { GbaDs.on }, enabled = { GbaDs.present },
                 hint = { "Games without a companion pack show their map, status page or HUD on the bottom screen, if GBA DS knows the game" }) { GbaDs.on = it },
+            toggle("Pages turn by themselves", { GbaDs.pagesTurn }, enabled = { GbaDs.present && GbaDs.on },
+                hint = { "GBA DS second screens with several pages. Either way, a tap on the bottom screen or pressing the right stick in turns them" }) { GbaDs.pagesTurn = it },
+            toggle("Cartridge rumble", { GbaDs.rumbleOn }, enabled = { GbaDs.present && GbaDs.on },
+                hint = { "Drill Dozer and other games with a motor in the cartridge, when GBA DS runs them" }) { GbaDs.rumbleOn = it },
+            toggle("Game Boy Player", { GbaDs.gameBoyPlayer }, enabled = { GbaDs.present && GbaDs.on },
+                hint = { "Games that know it rumble, like Pokémon Pinball: Ruby & Sapphire; some change their colours. From the next game on" }) { GbaDs.gameBoyPlayer = it },
             action("Bottom screen", { BottomLink.describe() }, hint = { "The Thor's second screen shows the companion while a game runs" }) {
                 App.overlay.message("Bottom screen", BottomLink.explain(), "OK" to {})
             },
